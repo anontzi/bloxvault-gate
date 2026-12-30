@@ -11,6 +11,21 @@ A self-custody gate to Solana DeFi, owned by you. Every action needs two keys th
 
 The burn is enforced on chain by the executor program. The purchase is done by the app, which is still being built: the programs do not require it.
 
+## Roadmap
+
+None of this is live yet.
+
+**First**
+1. Mainnet deploy
+2. Swaps (tested on a copy of mainnet)
+3. Perps
+4. Bridge from X Layer into the vault, starting with USDC
+
+**Later**
+- LP farming
+- Lending
+- Privacy
+
 ## Burn
 
 Every executed order burns 69 BBLX from the vault, enforced by the executor program. A vault holding less can not run an order until more is sent to it. The mint is set when the program is built (`GATE_BURN_MINT`). Closing does not burn.
