@@ -440,10 +440,10 @@ decreasing_by exact dec1 n h
   ntt c zetas
 
 /-- Row `i` of `w1' = A z - c t1 2^d`. -/
-@[noinline] def wRow (key z c ct w i : UInt64) : SolanaM Unit := do
+@[noinline] def wRow (key zetas z c ct w i : UInt64) : SolanaM Unit := do
   pointwise ct c (key + 16384 + i * 1024) 256
   row (w + i * 1024) (key + i * 4096) z ct 256
-  invNtt (w + i * 1024) (key + 20544)
+  invNtt (w + i * 1024) zetas
 
 /-- `c~ = H(mu || w1Encode(w1), 32)` must be the one in the signature. -/
 @[noinline] def check (sig s buf mu w h : UInt64) : SolanaM Unit := do
@@ -459,9 +459,9 @@ decreasing_by exact dec1 n h
   SolanaM.require ((← loadU64 s 24) == (← loadU64 sig 24)) ERR_SIG
 
 /-- Verifies `sig` (2420 bytes) over the 32 bytes at `msg` with the prepared key `key`
-(matrix 16384 | t1 4096 | tr 64 | zetas 1024), using 13400 bytes at `work`. Fails the instruction if the
+(matrix 16384 | t1 4096 | tr 64), the 1024 bytes of `zetas`, and 13400 bytes at `work`. Fails the instruction if the
 signature is not valid. -/
-@[noinline] def verify (key sig msg work : UInt64) : SolanaM Unit := do
+@[noinline] def verify (key zetas sig msg work : UInt64) : SolanaM Unit := do
   let s := work
   let buf := work + 200
   let mu := work + 1032
@@ -472,11 +472,11 @@ signature is not valid. -/
   let h := work + 12360
   hashMu key msg s buf mu
   decode sig z h
-  transform sig (key + 20544) s z c (work + 13384)
-  wRow key z c ct w 0
-  wRow key z c ct w 1
-  wRow key z c ct w 2
-  wRow key z c ct w 3
+  transform sig zetas s z c (work + 13384)
+  wRow key zetas z c ct w 0
+  wRow key zetas z c ct w 1
+  wRow key zetas z c ct w 2
+  wRow key zetas z c ct w 3
   check sig s buf mu w h
 
 /-- Account: prepared key 21568 | signature 2420 | 4 unused | message 32 | workspace 13400 at 24504. -/
@@ -485,6 +485,6 @@ def entry (input : Ptr) : SolanaM Unit := do
   let dlen ← AccountView.dataLen acc
   SolanaM.require (dlen >= 37888) ERR_SIG
   let p := AccountView.dataPtr acc
-  verify p (p + 21568) (p + 23992) (p + 24504)
+  verify p (p + 20544) (p + 21568) (p + 23992) (p + 24504)
 
 end MlDsa

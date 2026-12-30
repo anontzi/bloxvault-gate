@@ -4,10 +4,15 @@
 //! a state account it owns. This program holds the funds and carries out exactly the approved instruction, once,
 //! signing as the authority `["gate", state]`. It verifies no signature itself: it trusts only that record.
 //!
+//! Burn: every executed order burns 69 of one token (BBLX) from the authority's token account, before the inner
+//! instruction. The mint is fixed when the program is built. A vault holding less than that can not run an order
+//! until more is sent to it.
+//!
 //! Instructions
 //! - 0 open     [payer (signer, writable), state, done (writable), system program]
 //! - 1 execute  [relayer (signer, writable), state, done (writable), authority (writable), system program,
-//!               target program, then the accounts of the inner instruction, in its own order]
+//!               target program, burn token account (writable), burn mint (writable), its token program,
+//!               then the accounts of the inner instruction, in its own order]
 //!              data: 1 | wrap u64 | unwrap u8 | k u8 | k x (account index u8, floor u64) | n u8
 //!                    | n flag bytes (1 signer, 2 writable) | inner data
 //!              When wrap > 0 or unwrap = 1, two accounts come before the inner ones: the authority's wrapped SOL
@@ -43,9 +48,14 @@ nostd_panic_handler!();
 pub const LEAN_PROGRAM: Pubkey = pinocchio_pubkey::from_str(env!("GATE_LEAN_ID"));
 /// The Lean balance guard the floors are checked by. Fixed when this program is built.
 pub const GUARD_PROGRAM: Pubkey = pinocchio_pubkey::from_str(env!("GATE_GUARD_ID"));
+/// The token every order burns. Fixed when this program is built.
+pub const BURN_MINT: Pubkey = pinocchio_pubkey::from_str(env!("GATE_BURN_MINT"));
+/// How many whole tokens each order burns.
+pub const BURN_TOKENS: u64 = 69;
 /// The most accounts an inner instruction can list. Real Jupiter routes asked with `maxAccounts=20` list 26 to 28.
 pub const MAX_INNER: usize = 48;
 const TOKEN_PROGRAM: Pubkey = pinocchio_pubkey::pubkey!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+const TOKEN_2022_PROGRAM: Pubkey = pinocchio_pubkey::pubkey!("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 const ATA_PROGRAM: Pubkey = pinocchio_pubkey::pubkey!("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const WSOL: Pubkey = pinocchio_pubkey::pubkey!("So11111111111111111111111111111111111111112");
 /// The most floors one action can carry.
@@ -54,13 +64,13 @@ const SIGNER: u8 = 1;
 const WRITABLE: u8 = 2;
 
 /// Layout of the Lean state account (`lean/Gate.lean`).
-const STATE_LEN: usize = 36560;
+const STATE_LEN: usize = 20664;
 const MAGIC: u64 = 0x3176657461677862;
 const NONCE: usize = 48;
-const APPROVED: usize = 36504;
-const EXPIRY: usize = 36512;
-const FEE: usize = 36520;
-const ACTION: usize = 36528;
+const APPROVED: usize = 20608;
+const EXPIRY: usize = 20616;
+const FEE: usize = 20624;
+const ACTION: usize = 20632;
 /// The `done` account: the last approval number carried out.
 const DONE_LEN: usize = 8;
 
@@ -115,7 +125,7 @@ fn open(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
 }
 
 fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
-    let [relayer, state, done, authority, system, target, rest_accounts @ ..] = accounts else { return Err(Fail::BadAccounts.into()) };
+    let [relayer, state, done, authority, system, target, burn_from, burn_mint, burn_program, rest_accounts @ ..] = accounts else { return Err(Fail::BadAccounts.into()) };
     if data.len() < 10 || data[8] > 1 {
         return Err(Fail::BadInstruction.into());
     }
@@ -213,6 +223,8 @@ fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
     let metas = unsafe { core::slice::from_raw_parts(metas.as_ptr() as *const AccountMeta, n) };
     let bump = [bump];
     let seeds = [Seed::from(b"gate"), Seed::from(state.key()), Seed::from(&bump)];
+    burn(burn_from, burn_mint, burn_program, authority, &Signer::from(&seeds))?;
+
     // The only wrapped SOL account used: the authority's own associated token account.
     if let Some((wsol, token_program)) = sol {
         let (expected, _) = find_program_address(&[authority.key(), &TOKEN_PROGRAM, &WSOL], &ATA_PROGRAM);
@@ -256,6 +268,23 @@ fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
         Transfer { from: authority, to: relayer, lamports: fee }.invoke_signed(&[Signer::from(&seeds)])?;
     }
     Ok(())
+}
+
+/// Burns 69 of the BBLX mint from a token account the authority owns.
+fn burn(from: &AccountInfo, mint: &AccountInfo, token_program: &AccountInfo, authority: &AccountInfo, signer: &Signer) -> ProgramResult {
+    let program = token_program.key();
+    if mint.key() != &BURN_MINT || (program != &TOKEN_PROGRAM && program != &TOKEN_2022_PROGRAM) || !mint.is_owned_by(program) || !from.is_owned_by(program) {
+        return Err(Fail::BadAccounts.into());
+    }
+    let decimals = *mint.try_borrow_data()?.get(44).ok_or(Fail::BadAccounts)?;
+    if from.try_borrow_data()?.get(32..64) != Some(&authority.key()[..]) {
+        return Err(Fail::BadAccounts.into());
+    }
+    let amount = 10u64.checked_pow(decimals as u32).and_then(|one| one.checked_mul(BURN_TOKENS)).ok_or(Fail::BadAccounts)?;
+    let mut data = [8u8; 9]; // Burn
+    data[1..].copy_from_slice(&amount.to_le_bytes());
+    let metas = [AccountMeta::writable(from.key()), AccountMeta::writable(mint.key()), AccountMeta::readonly_signer(authority.key())];
+    slice_invoke_signed(&Instruction { program_id: program, data: &data, accounts: &metas }, &[from, mint, authority], core::slice::from_ref(signer))
 }
 
 fn u64_at(b: &[u8], at: usize) -> u64 {

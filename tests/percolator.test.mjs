@@ -11,6 +11,7 @@ import {
   getAddressEncoder, getBase64EncodedWireTransaction, getProgramDerivedAddress, AccountRole,
 } from '@solana/kit'
 import * as gate from '../sdk/index.mjs'
+import { giveBurnToken } from './burn.mjs'
 import { LEAN_TEST_ID as lean, GUARD_TEST_ID as guard } from './lean-id.mjs'
 
 const file = p => new URL(p, import.meta.url).pathname
@@ -18,7 +19,7 @@ const PERC = new URL('./percolator/percolator.so', import.meta.url).pathname
 const skip = existsSync(PERC) ? false : 'percolator.so is not there yet'
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const enc = getAddressEncoder()
-let svm, executor, payer, relayer, vaultKey, stateKey, mldsa, state, vault, done, lastSize
+let scratch, burn, svm, executor, payer, relayer, vaultKey, stateKey, mldsa, state, vault, done, lastSize
 
 async function send(signer, ixs) {
   const msg = pipe(
@@ -87,9 +88,9 @@ const fresh = async size => { const k = await generateKeyPairSigner(); account(k
 async function own(name, a, { key = mldsa } = {}) {
   const expiry = svm.getClock().slot + 100n
   const order = gate.orderHash({ network: gate.NETWORK.devnet, lean, state, nonce: gate.nextNonce(Uint8Array.from(svm.getAccount(state).data)), expiry, action: a })
-  const approved = await send(relayer, [gate.approveIx({ lean, state, vaultKey, expiry, action: a, signature: gate.signOrder(order, key.secretKey) })])
+  const approved = await send(relayer, [gate.approveIx({ lean, scratch, state, vaultKey, expiry, action: a, signature: gate.signOrder(order, key.secretKey) })])
   if (!approved.ok) return approved
-  const res = await send(relayer, [gate.executeIx({ executor, relayer, state, done, authority: vault, action: a })])
+  const res = await send(relayer, [gate.executeIx({ executor, relayer, state, done, authority: vault, burn, action: a })])
   if (res.ok) console.log(`  ${name}: ${res.cu} compute units, ${lastSize} bytes`)
   return res
 }
@@ -107,6 +108,9 @@ before(async () => {
   executor = (await generateKeyPairSigner()).address
   perc = (await generateKeyPairSigner()).address
   svm.addProgramFromFile(lean, file('../lean/build/gate.so'))
+  // Filled with junk on purpose: the program zeroes it before every use.
+  scratch = (await generateKeyPairSigner()).address
+  svm.setAccount({ address: scratch, data: new Uint8Array(gate.SCRATCH_LEN).fill(255), executable: false, lamports: lamports(1_000_000_000n), programAddress: lean, space: BigInt(gate.SCRATCH_LEN) })
   svm.addProgramFromFile(guard, file('../lean/build/guard.so'))
   svm.addProgramFromFile(executor, file('../program/target/deploy/bloxvault_gate.so'))
   svm.addProgramFromFile(perc, PERC)
@@ -134,8 +138,9 @@ before(async () => {
   mldsa = gate.newKey(new Uint8Array(32).fill(7))
   svm.setAccount({ address: state, data: new Uint8Array(gate.STATE_LEN), executable: false, lamports: lamports(1_000_000_000n), programAddress: lean, space: BigInt(gate.STATE_LEN) })
   await must([gate.initIx({ lean, state: stateKey, vaultKey, network: gate.NETWORK.devnet, mldsaPublicKey: mldsa.publicKey })])
-  for (let i = 0; i < gate.PREPARE_STEPS; i++) await must([gate.prepareIx({ lean, state })])
+  for (let i = 0; i < gate.PREPARE_STEPS; i++) await must([gate.prepareIx({ lean, state, scratch })])
   await must([gate.openIx({ executor, payer, state, done })])
+  burn = await giveBurnToken(svm, vault)
   svm.airdrop(vault, lamports(1_000_000_000n))
   vaultUsdc = (await generateKeyPairSigner()).address
   otherUsdc = (await generateKeyPairSigner()).address

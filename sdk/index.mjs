@@ -4,8 +4,10 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { shake256 } from '@noble/hashes/sha3.js'
 import { getAddressEncoder, getProgramDerivedAddress, AccountRole, address } from '@solana/kit'
 
-export const STATE_LEN = 36560
-export const PREPARE_STEPS = 22
+export const STATE_LEN = 20664
+/** The scratch account: any account of this size owned by the Lean program. One serves every vault. */
+export const SCRATCH_LEN = 14584
+export const PREPARE_STEPS = 21
 export const NETWORK = { devnet: 1n, mainnet: 2n }
 export const SYSTEM_PROGRAM = address('11111111111111111111111111111111')
 export const TOKEN_PROGRAM = address('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
@@ -29,7 +31,7 @@ export async function addresses(executor, state) {
 // ---- Lean program: set up a vault ----
 export const initIx = ({ lean, state, vaultKey, network, mldsaPublicKey }) =>
   ({ programAddress: lean, data: concat([u64(network), mldsaPublicKey]), accounts: [signs(state, true), signs(vaultKey, false)] })
-export const prepareIx = ({ lean, state }) => ({ programAddress: lean, data: new Uint8Array(0), accounts: [rw(state)] })
+export const prepareIx = ({ lean, state, scratch }) => ({ programAddress: lean, data: new Uint8Array(0), accounts: [rw(state), rw(scratch)] })
 
 // ---- approve ----
 const flagsOf = a => (a.signer ? 1 : 0) | (a.writable ? 2 : 0)
@@ -47,6 +49,10 @@ function guardsOf(a) {
     return [at, ...u64(f.atLeast)]
   })])
 }
+
+/** Every order burns 69 BBLX. `burn` = { mint, tokenProgram, account }, account being the authority's own. */
+export const burnAccount = async (authority, mint, tokenProgram = TOKEN_PROGRAM) =>
+  ({ mint, tokenProgram, account: (await getProgramDerivedAddress({ programAddress: ATA_PROGRAM, seeds: [enc.encode(authority), enc.encode(tokenProgram), enc.encode(mint)] }))[0] })
 
 /** `action` = { program, accounts: [{ address, signer, writable, keypair? }], data, wrap?, unwrap?, wsol?, floors?, guard? }.
  * `wrap` lamports of native SOL are wrapped before the instruction; `unwrap` turns wrapped SOL back after it.
@@ -69,8 +75,17 @@ export const orderHash = ({ network, lean, state, nonce, expiry, fee = 0n, actio
 
 export const signOrder = (order, mldsaSecretKey) => ml_dsa44.sign(order, mldsaSecretKey)
 
-export const approveIx = ({ lean, state, vaultKey, expiry, fee = 0n, action, signature }) =>
-  ({ programAddress: lean, data: concat([u64(expiry), u64(fee), actionHash(action), signature]), accounts: [rw(state), signs(vaultKey, false)] })
+export const approveIx = ({ lean, state, scratch, vaultKey, expiry, fee = 0n, action, signature }) =>
+  ({ programAddress: lean, data: concat([u64(expiry), u64(fee), actionHash(action), signature]), accounts: [rw(state), signs(vaultKey, false), rw(scratch)] })
+
+/** What ML-DSA signs to close the vault and send the state account's rent back to the vault key. */
+export const closeHash = ({ network, lean, state, nonce, expiry }) => shake256(concat([
+  new TextEncoder().encode('bxclose1'), u64(network), enc.encode(lean), enc.encode(state), u64(nonce), u64(expiry),
+]), { dkLen: 32 })
+
+/** Move every asset out of the vault first: closing does not look at what the authority address holds. */
+export const closeIx = ({ lean, state, scratch, vaultKey, expiry, signature }) =>
+  ({ programAddress: lean, data: concat([u64(expiry), signature]), accounts: [rw(state), signs(vaultKey, true), rw(scratch)] })
 
 export const nextNonce = stateData => new DataView(stateData.buffer, stateData.byteOffset).getBigUint64(48, true)
 
@@ -78,7 +93,7 @@ export const nextNonce = stateData => new DataView(stateData.buffer, stateData.b
 export const openIx = ({ executor, payer, state, done }) =>
   ({ programAddress: executor, data: Uint8Array.of(0), accounts: [signs(payer, true), ro(state), rw(done), ro(SYSTEM_PROGRAM)] })
 
-export function executeIx({ executor, relayer, state, done, authority, action }) {
+export function executeIx({ executor, relayer, state, done, authority, burn, action }) {
   const inner = action.accounts.map(a => {
     // The authority signs inside the program, never in the transaction.
     if (a.signer && a.address !== authority) return signs(a.keypair, a.writable)
@@ -87,7 +102,7 @@ export function executeIx({ executor, relayer, state, done, authority, action })
   const sol = (action.wrap ?? 0n) > 0n || action.unwrap ? [rw(action.wsol), ro(TOKEN_PROGRAM)] : []
   return {
     programAddress: executor,
-    accounts: [signs(relayer, true), ro(state), rw(done), rw(authority), ro(SYSTEM_PROGRAM), ro(action.program), ...sol, ...inner, ...(action.floors?.length ? [ro(action.guard)] : [])],
+    accounts: [signs(relayer, true), ro(state), rw(done), rw(authority), ro(SYSTEM_PROGRAM), ro(action.program), rw(burn.account), rw(burn.mint), ro(burn.tokenProgram), ...sol, ...inner, ...(action.floors?.length ? [ro(action.guard)] : [])],
     data: concat([[1], guardsOf(action), [action.accounts.length], action.accounts.map(flagsOf), action.data]),
   }
 }

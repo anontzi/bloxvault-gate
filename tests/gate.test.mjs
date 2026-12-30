@@ -9,12 +9,13 @@ import {
   getAddressEncoder, getBase64EncodedWireTransaction, AccountRole,
 } from '@solana/kit'
 import * as gate from '../sdk/index.mjs'
+import { giveBurnToken, BURN, ONE } from './burn.mjs'
 import { LEAN_TEST_ID as lean, GUARD_TEST_ID as guard } from './lean-id.mjs'
 
 const file = p => new URL(p, import.meta.url).pathname
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', SOL = 1_000_000_000n
 const enc = getAddressEncoder(), network = gate.NETWORK.devnet
-let svm, executor, relayer, vaultKey, stateKey, mldsa, state, authority, done, mint, vaultToken, destToken, otherToken, size
+let scratch, burn, svm, executor, relayer, vaultKey, stateKey, mldsa, state, authority, done, mint, vaultToken, destToken, otherToken, size
 
 async function send(ixs, payer = relayer) {
   const tx = await signTransactionMessageWithSigners(pipe(
@@ -33,7 +34,7 @@ const data = k => Uint8Array.from(svm.getAccount(k).data)
 const held = k => new DataView(data(k).buffer).getBigUint64(64, true)
 const bal = k => svm.getBalance(k) ?? 0n
 const nonce = () => gate.nextNonce(data(state))
-const approved = () => new DataView(data(state).buffer).getBigUint64(36504, true)
+const approved = () => new DataView(data(state).buffer).getBigUint64(20608, true)
 const setToken = (k, d) => svm.setAccount({ address: k, data: d, executable: false, lamports: lamports(3_000_000n), programAddress: TOKEN, space: BigInt(d.length) })
 function tokenAccount(owner, amount) {
   const d = new Uint8Array(165)
@@ -54,9 +55,9 @@ const solSend = (dest, amount) => {
 /** The approval of `action`. `signed` signs something else than what is sent. */
 function approve(action, { expiry = 1000n, fee = 0n, key = mldsa, by = vaultKey, signed = {} } = {}) {
   const order = gate.orderHash({ network, lean, state, nonce: nonce(), expiry, fee, action, ...signed })
-  return gate.approveIx({ lean, state, vaultKey: by, expiry, fee, action, signature: gate.signOrder(order, key.secretKey) })
+  return gate.approveIx({ lean, scratch, state, vaultKey: by, expiry, fee, action, signature: gate.signOrder(order, key.secretKey) })
 }
-const execute = (action, by = relayer) => gate.executeIx({ executor, relayer: by, state, done, authority, action })
+const execute = (action, by = relayer) => gate.executeIx({ executor, relayer: by, state, done, authority, burn, action })
 
 async function refused(ix, why) {
   const snap = () => [approved(), nonce(), bal(authority), held(vaultToken), data(done).join()]
@@ -70,6 +71,9 @@ before(async () => {
   svm = new LiteSVM()
   executor = (await generateKeyPairSigner()).address
   svm.addProgramFromFile(lean, file('../lean/build/gate.so'))
+  // Filled with junk on purpose: the program zeroes it before every use.
+  scratch = (await generateKeyPairSigner()).address
+  svm.setAccount({ address: scratch, data: new Uint8Array(gate.SCRATCH_LEN).fill(255), executable: false, lamports: lamports(1_000_000_000n), programAddress: lean, space: BigInt(gate.SCRATCH_LEN) })
   svm.addProgramFromFile(guard, file('../lean/build/guard.so'))
   svm.addProgramFromFile(executor, file('../program/target/deploy/bloxvault_gate.so'))
   ;[relayer, vaultKey, stateKey] = await Promise.all([1, 2, 3].map(() => generateKeyPairSigner()))
@@ -95,11 +99,12 @@ test('set up: create, init, prepare the key, open', async () => {
     gate.initIx({ lean, state: stateKey, vaultKey, network, mldsaPublicKey: mldsa.publicKey })])
   assert.ok(r.ok, r.err + r.logs)
   for (let i = 0; i < gate.PREPARE_STEPS; i++) {
-    const p = await send([gate.prepareIx({ lean, state })])
+    const p = await send([gate.prepareIx({ lean, state, scratch })])
     assert.ok(p.ok, `step ${i}: ${p.err}\n${p.logs}`)
   }
   const o = await send([gate.openIx({ executor, payer: relayer, state, done })])
   assert.ok(o.ok, o.err + o.logs)
+  burn = await giveBurnToken(svm, authority)
 })
 
 test('nothing runs before an approval', () => refused(execute(tokenSend(1n)), 'no approval'))
@@ -234,4 +239,66 @@ test('signed floors, checked by the Lean guard, stop a result the signer did not
   await refused(execute(await run(sol(keep + 1n))), 'less SOL left than signed')
   assert.ok((await send([execute(await run(sol(keep)))])).ok)
   assert.equal(bal(authority), keep)
+})
+
+test('closing needs both signatures, and returns the rent to the vault key', async () => {
+  svm.warpToSlot(50n)
+  const rent = bal(state), before = bal(vaultKey.address)
+  const close = ({ expiry = 1000n, key = mldsa, by = vaultKey } = {}) => {
+    const order = gate.closeHash({ network, lean, state, nonce: nonce(), expiry })
+    return gate.closeIx({ lean, scratch, state, vaultKey: by, expiry, signature: gate.signOrder(order, key.secretKey) })
+  }
+  const stillOpen = async (ix, why) => {
+    assert.equal((await send([ix])).ok, false, why + ' was accepted')
+    assert.equal(bal(state), rent, why + ' moved the rent')
+  }
+  await stillOpen(close({ key: gate.newKey(new Uint8Array(32).fill(2)) }), 'a wrong ML-DSA key')
+  await stillOpen(close({ by: relayer }), 'another vault key')
+  await stillOpen(close({ expiry: 49n }), 'an expired close')
+  await stillOpen({ ...close(), accounts: [close().accounts[0], { address: vaultKey.address, role: AccountRole.WRITABLE }, close().accounts[2]] }, 'a close without the vault key signing')
+  const r = await send([close()])
+  assert.ok(r.ok, r.err + r.logs)
+  console.log(`  close: ${r.cu} compute units, ${size} bytes`)
+  assert.equal(bal(vaultKey.address), before + rent)
+  assert.equal(bal(state), 0n)
+  // The closed vault approves nothing.
+  const dest = (await generateKeyPairSigner()).address
+  const res = await send([execute(solSend(dest, SOL / 100n))])
+  assert.equal(res.ok, false)
+})
+
+test('every order burns 69 BBLX; the fee payer can be the vault key and close its own vault', async () => {
+  // The last test closed the vault, so this one uses its own.
+  const k = await generateKeyPairSigner(), s2 = k.address
+  svm.warpToSlot(60n)
+  svm.setAccount({ address: s2, data: new Uint8Array(gate.STATE_LEN), executable: false, lamports: lamports(SOL), programAddress: lean, space: BigInt(gate.STATE_LEN) })
+  assert.ok((await send([gate.initIx({ lean, state: k, vaultKey: relayer, network, mldsaPublicKey: mldsa.publicKey })])).ok)
+  for (let i = 0; i < gate.PREPARE_STEPS; i++) assert.ok((await send([gate.prepareIx({ lean, state: s2, scratch })])).ok)
+  const v = await gate.addresses(executor, s2)
+  assert.ok((await send([gate.openIx({ executor, payer: relayer, state: s2, done: v.done })])).ok)
+  svm.airdrop(v.authority, lamports(SOL))
+  const dest = (await generateKeyPairSigner()).address
+  const d = new Uint8Array(12); const view = new DataView(d.buffer); view.setUint32(0, 2, true); view.setBigUint64(4, SOL / 100n, true)
+  const move = { program: gate.SYSTEM_PROGRAM, data: d, accounts: [{ address: v.authority, signer: true, writable: true }, { address: dest, writable: true }] }
+  const run = async own => {
+    const order = gate.orderHash({ network, lean, state: s2, nonce: gate.nextNonce(data(s2)), expiry: 1000n, action: move })
+    assert.ok((await send([gate.approveIx({ lean, scratch, state: s2, vaultKey: relayer, expiry: 1000n, action: move, signature: gate.signOrder(order, mldsa.secretKey) })])).ok)
+    return send([gate.executeIx({ executor, relayer, state: s2, done: v.done, authority: v.authority, burn: own, action: move })])
+  }
+  const short = await giveBurnToken(svm, v.authority, BURN - 1n)
+  assert.equal((await run(short)).ok, false, 'ran with less than 69')
+  assert.equal(bal(dest), 0n)
+  assert.equal((await run(burn)).ok, false, "burned from another vault's account")
+  const full = await giveBurnToken(svm, v.authority, BURN + ONE)
+  const supply = () => new DataView(data(full.mint).buffer).getBigUint64(36, true)
+  const before = supply()
+  assert.ok((await run(full)).ok)
+  assert.equal(held(full.account), ONE)
+  assert.equal(before - supply(), BURN)
+  assert.equal(bal(dest), SOL / 100n)
+  const rent = bal(s2)
+  const order = gate.closeHash({ network, lean, state: s2, nonce: gate.nextNonce(data(s2)), expiry: 1000n })
+  assert.ok((await send([gate.closeIx({ lean, scratch, state: s2, vaultKey: relayer, expiry: 1000n, signature: gate.signOrder(order, mldsa.secretKey) })])).ok)
+  assert.equal(bal(s2), 0n)
+  assert.ok(rent > 0n)
 })

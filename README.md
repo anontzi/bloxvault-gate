@@ -4,6 +4,14 @@ A self-custody gate to Solana DeFi, owned by you. Every action needs two keys th
 
 **Status: experiment, tested locally only. Not deployed, not audited. Do not send funds anywhere for this.**
 
+## Burn
+
+Every executed order burns 69 BBLX from the vault, enforced by the executor program. A vault holding less can not run an order until more is sent to it. The mint is set when the program is built (`GATE_BURN_MINT`). Closing does not burn.
+
+## Closing
+
+`close` needs both signatures and returns the rent of the vault state to the vault key. It does not check what the authority still holds, so move every asset out first, and never reuse the state key.
+
 ## Three programs
 
 | Program | Written in | What it does |
@@ -65,7 +73,7 @@ Routes through BisonFi and ZeroFi failed in the copy, and failed the same way fr
 
 Native SOL: the executor wraps it before the swap and unwraps it after, in the same transaction and as part of the signed action. SOL to USDC, USDC to SOL and SOL to BONK ran this way on a mainnet copy, and the unit tests cover a changed wrap amount, a skipped unwrap and a wrong wrapped-SOL account.
 
-Not tested yet: Privacy Cash (see [DESIGN.md](DESIGN.md)), or any transaction on a live network.
+Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), or any transaction on a live network.
 
 ## Build and test
 

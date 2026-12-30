@@ -3,4 +3,5 @@ import { getAddressDecoder } from '@solana/kit'
 const fixed = byte => getAddressDecoder().decode(new Uint8Array(32).fill(byte))
 export const LEAN_TEST_ID = fixed(0x1a)
 export const GUARD_TEST_ID = fixed(0x1b)
-if (import.meta.url === `file://${process.argv[1]}`) console.log(process.argv[2] === 'guard' ? GUARD_TEST_ID : LEAN_TEST_ID)
+export const BURN_TEST_MINT = fixed(0x1c)
+if (import.meta.url === `file://${process.argv[1]}`) console.log({ guard: GUARD_TEST_ID, burn: BURN_TEST_MINT }[process.argv[2]] ?? LEAN_TEST_ID)

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The vault state is 20,664 bytes (was 36,560). The ML-DSA workspace moved to a scratch account that one deployment shares and that is zeroed before every use; `prepare`, `approve` and `close` take it as their last account.
+- Every executed order burns 69 BBLX from the vault.
+- New `close` instruction (both signatures), proven `close_needs_both`.
+
+## Unreleased
+
 - Signed balance floors, checked by a second Lean program (`lean/Guard.lean`) with proofs for tokens and SOL.
 - Percolator test: the vault opens an account, deposits, goes long, closes and withdraws.
 - The executor wraps and unwraps native SOL as part of the signed action. The order hash now covers both.

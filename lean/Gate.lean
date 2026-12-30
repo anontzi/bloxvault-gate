@@ -6,9 +6,14 @@ This program only records the approval in the state account it owns. The executo
 funds and carries out exactly the approved instruction, once.
 
 Instructions, told apart by the number of accounts:
-  1   prepare  [state]                 one step of preparing the ML-DSA key; anyone may call it
+  2   prepare  [state, scratch]                 one step of preparing the ML-DSA key; anyone may call it
   2   init     [state signer, owner signer]   data: network u64 | ML-DSA public key (1312)
-  2   approve  [state, owner signer]          data: expiry slot u64 | fee u64 | action hash (32) | signature (2420)
+  2   approve  [state, owner signer, scratch] data: expiry slot u64 | fee u64 | action hash (32) | signature (2420)
+
+  3   close    [state, owner signer (writable), scratch]  data: expiry slot u64 | signature (2420)
+
+`close` takes the same two signatures and returns the state account's rent to the owner. It can not see what the
+executor's authority address still holds, so move every asset out first.
 
 The action hash is `sha256(target | n | n x (key, flag) | instruction data)`, checked by the executor. -/
 open LeanSVM MlDsa
@@ -20,14 +25,24 @@ def MAGIC : UInt64 := 0x3176657461677862
 def DOMAIN : UInt64 := 0x3130657461677862
 /-- "gate" -/
 def SEED : UInt32 := 0x65746167
-def SIZE : UInt64 := 36560
-def READY : UInt64 := 22
+def SIZE : UInt64 := 20664
+/-- The scratch account: ML-DSA workspace (13400), zetas (1024) and the message being signed (160). Nothing in it is kept. -/
+def SCRATCH : UInt64 := 14584
+def READY : UInt64 := 21
 def ERR_STATE : UInt64 := 2
 def ERR_OWNER : UInt64 := 3
 def ERR_EXPIRED : UInt64 := 4
+/-- "bxclose1" -/
+def CLOSE_DOMAIN : UInt64 := 0x3165736f6c637862
+/-- What `magic` holds between a close and the end of its transaction, so nothing else accepts the account. -/
+def CLOSED : UInt64 := 1
 
-/-! State layout: magic 0 | owner 8 | network 40 | nonce 48 | step 56 | public key 64 | prepared key 1376 |
-workspace 22944 | message 36344 | approved 36504 | expiry 36512 | fee 36520 | action hash 36528. -/
+/-! State layout: magic 0 | owner 8 | network 40 | nonce 48 | step 56 | prepared key 64 | approved 20608 |
+expiry 20616 | fee 20624 | action hash 20632. While the key is being prepared, the raw public key lies at 64 (where
+the matrix goes last) and its seed `rho` at 20632. -/
+
+/-! The scratch account is not part of any vault: any account this program owns, of `SCRATCH` bytes, and one can
+serve every vault. It is zeroed before each use, so what an earlier transaction left in it changes nothing. -/
 
 /-- `zetas[brv8 i] = 1753^i mod q`. -/
 @[noinline] def zetas (out x i n : UInt64) : SolanaM Unit := do
@@ -92,25 +107,25 @@ decreasing_by exact dec1 fuel h
 termination_by n.toNat
 decreasing_by exact dec1 n h
 
-@[noinline] def t1Poly (p r : UInt64) : SolanaM Unit := do
-  let key := p + 1376
-  let out := key + 16384 + r * 1024
-  unpackT1 out (p + 64 + 32 + r * 320) 64
-  ntt out (key + 20544)
+@[noinline] def t1Poly (p scratch r : UInt64) : SolanaM Unit := do
+  let zt := scratch + 13400
+  zetas zt 1 0 256
+  let out := p + 16448 + r * 1024
+  unpackT1 out (p + 96 + r * 320) 64
+  ntt out zt
 
-@[noinline] def hashKey (p : UInt64) : SolanaM Unit := do
-  let s := p + 22944
+@[noinline] def hashKey (p s : UInt64) : SolanaM Unit := do
   shake256 s (p + 64) 1312
-  copy64 (p + 1376 + 20480) s
+  copy64 (p + 20544) s
 
-/-- Step `step` of preparing the key: zetas, 16 matrix polynomials, 4 of `t1`, then `tr`. -/
-@[noinline] def prepareStep (p step : UInt64) : SolanaM Unit := do
-  if step == 0 then zetas (p + 1376 + 20544) 1 0 256
-  else if step <= 16 then
-    let k := (step - 1) &&& 15
-    matrixPoly (p + 64) (p + 1376 + k * 1024) (p + 22944) k
-  else if step <= 20 then t1Poly p ((step - 17) &&& 3)
-  else hashKey p
+/-- Step `step` of preparing the key: `tr`, 4 polynomials of `t1`, then the 16 of the matrix, which overwrite the
+raw public key. -/
+@[noinline] def prepareStep (p scratch step : UInt64) : SolanaM Unit := do
+  if step == 0 then hashKey p scratch
+  else if step <= 4 then t1Poly p scratch ((step - 1) &&& 3)
+  else
+    let k := (step - 5) &&& 15
+    matrixPoly (p + 20632) (p + 64 + k * 1024) scratch k
 
 /-- The state account: ours, writable, of the right size. Returns its data. -/
 @[inline] def stateData (state : AccountView) (programId : Ptr) : SolanaM Ptr := do
@@ -119,13 +134,24 @@ decreasing_by exact dec1 n h
   SolanaM.require ((← AccountView.dataLen state) == SIZE) Err.invalidAccountData
   return AccountView.dataPtr state
 
+/-- The scratch account, zeroed: ours, writable, of the right size. Returns its data. -/
+@[inline] def scratchData (scratch : AccountView) (programId : Ptr) : SolanaM Ptr := do
+  AccountView.requireNonDup scratch
+  SolanaM.require (← AccountView.isWritable scratch) Err.invalidAccountData
+  SolanaM.require (← pubkeyEq (AccountView.ownerPtr scratch) programId) Err.illegalOwner
+  SolanaM.require ((← AccountView.dataLen scratch) == SCRATCH) Err.invalidAccountData
+  zero (AccountView.dataPtr scratch) 1823
+  return AccountView.dataPtr scratch
+
 def prepare (input : Ptr) : SolanaM Unit := do
-  let (state, _, programId) ← Input.parse1 input
+  let (state, scratch, ix, programId) ← Input.parse2 input
+  SolanaM.require (ix.len == 0) Err.invalidInstructionData
   let p ← stateData state programId
   SolanaM.require ((← loadU64 p 0) == MAGIC) ERR_STATE
   let step ← loadU64 p 56
   SolanaM.require (step < READY) ERR_STATE
-  prepareStep p step
+  let work ← scratchData scratch programId
+  prepareStep p work step
   storeU64 p 56 (step + 1)
 
 def init (input : Ptr) : SolanaM Unit := do
@@ -137,17 +163,18 @@ def init (input : Ptr) : SolanaM Unit := do
   SolanaM.require (← AccountView.isSigner owner) Err.missingRequiredSignature
   SolanaM.require (ix.len == 1320) Err.invalidInstructionData
   copyWords (p + 64) (ix.ptr + 8) 164
+  copyWords (p + 20632) (ix.ptr + 8) 4
   pubkeyCopy (p + 8) (AccountView.keyPtr owner)
   storeU64 p 40 (← loadU64 ix.ptr 0)
   storeU64 p 48 0
   storeU64 p 56 0
-  storeU64 p 36504 0
+  storeU64 p 20608 0
   storeU64 p 0 MAGIC
 
 /-- What ML-DSA signs:
 `SHAKE256(domain | network | program | state | nonce | expiry | fee | action hash)`. -/
-@[noinline] def order (p programId stateKey expiry body : UInt64) : SolanaM Unit := do
-  let msg := p + 36344
+@[noinline] def order (p scratch programId stateKey expiry body : UInt64) : SolanaM Unit := do
+  let msg := scratch + 14424
   storeU64 msg 0 DOMAIN
   storeU64 msg 8 (← loadU64 p 40)
   pubkeyCopy (msg + 16) programId
@@ -156,12 +183,11 @@ def init (input : Ptr) : SolanaM Unit := do
   storeU64 msg 88 expiry
   storeU64 msg 96 (← loadU64 body 8)
   pubkeyCopy (msg + 104) (body + 16)
-  let s := p + 22944
-  shake256 s msg 136
-  copyWords msg s 4
+  shake256 scratch msg 136
+  copyWords msg scratch 4
 
 def approve (input : Ptr) : SolanaM Unit := do
-  let (state, owner, ix, programId) ← Input.parse2 input
+  let (state, owner, scratch, ix, programId) ← Input.parse3 input
   AccountView.requireNonDup owner
   let p ← stateData state programId
   SolanaM.require ((← loadU64 p 0) == MAGIC) ERR_STATE
@@ -173,20 +199,58 @@ def approve (input : Ptr) : SolanaM Unit := do
   let expiry ← loadU64 ix.ptr 0
   SolanaM.require ((← getClockSlot) <= expiry) ERR_EXPIRED
   -- second signature: ML-DSA over this exact action
-  order p programId (AccountView.keyPtr state) expiry ix.ptr
-  verify (p + 1376) (ix.ptr + 48) (p + 36344) (p + 22944)
+  let work ← scratchData scratch programId
+  order p work programId (AccountView.keyPtr state) expiry ix.ptr
+  zetas (work + 13400) 1 0 256
+  verify (p + 64) (work + 13400) (ix.ptr + 48) (work + 14424) work
   storeU64 p 48 ((← loadU64 p 48) + 1)
-  storeU64 p 36504 1
-  storeU64 p 36512 expiry
-  storeU64 p 36520 (← loadU64 ix.ptr 8)
-  pubkeyCopy (p + 36528) (ix.ptr + 16)
+  storeU64 p 20608 1
+  storeU64 p 20616 expiry
+  storeU64 p 20624 (← loadU64 ix.ptr 8)
+  pubkeyCopy (p + 20632) (ix.ptr + 16)
+
+/-- What ML-DSA signs to close: `SHAKE256("bxclose1" | network | program | state | nonce | expiry)`. -/
+@[noinline] def closeOrder (p scratch programId stateKey expiry : UInt64) : SolanaM Unit := do
+  let msg := scratch + 14424
+  storeU64 msg 0 CLOSE_DOMAIN
+  storeU64 msg 8 (← loadU64 p 40)
+  pubkeyCopy (msg + 16) programId
+  pubkeyCopy (msg + 48) stateKey
+  storeU64 msg 80 (← loadU64 p 48)
+  storeU64 msg 88 expiry
+  shake256 scratch msg 96
+  copyWords msg scratch 4
+
+def close (input : Ptr) : SolanaM Unit := do
+  let (state, owner, scratch, ix, programId) ← Input.parse3 input
+  AccountView.requireNonDup owner
+  SolanaM.require (← AccountView.isWritable owner) Err.invalidAccountData
+  let p ← stateData state programId
+  SolanaM.require ((← loadU64 p 0) == MAGIC) ERR_STATE
+  SolanaM.require ((← loadU64 p 56) == READY) ERR_STATE
+  SolanaM.require (← AccountView.isSigner owner) Err.missingRequiredSignature
+  SolanaM.require (← pubkeyEq (p + 8) (AccountView.keyPtr owner)) ERR_OWNER
+  SolanaM.require (ix.len == 2428) Err.invalidInstructionData
+  let expiry ← loadU64 ix.ptr 0
+  SolanaM.require ((← getClockSlot) <= expiry) ERR_EXPIRED
+  let work ← scratchData scratch programId
+  closeOrder p work programId (AccountView.keyPtr state) expiry
+  zetas (work + 13400) 1 0 256
+  verify (p + 64) (work + 13400) (ix.ptr + 8) (work + 14424) work
+  storeU64 p 0 CLOSED
+  let rent ← AccountView.lamports state
+  let held ← AccountView.lamports owner
+  AccountView.setLamports owner (held + rent)
+  AccountView.setLamports state 0
 
 def entry (input : Ptr) : SolanaM Unit := do
   let count ← Input.numAccounts input
-  if count == 1 then prepare input
-  else if count == 2 then
+  if count == 2 then
     let (_, _, ix, _) ← Input.parse2 input
-    if ix.len == 1320 then init input else approve input
+    if ix.len == 1320 then init input else prepare input
+  else if count == 3 then
+    let (_, _, _, ix, _) ← Input.parse3 input
+    if ix.len == 2428 then close input else approve input
   else SolanaM.require false Err.notEnoughAccountKeys
 
 end Gate

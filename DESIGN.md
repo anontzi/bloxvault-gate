@@ -1,5 +1,13 @@
 # Design
 
+## Scratch account
+
+ML-DSA needs about 14 KB of working memory. It is not stored in the vault: `prepare`, `approve` and `close` take a scratch account of 14,584 bytes owned by the Lean program. Anyone can pass any such account, so the program zeroes it before each use and nothing left in it matters. One is enough for every vault; it is writable, so approvals that share it run one after another.
+
+## Burn and close
+
+The executor burns 69 BBLX before the approved instruction; the burn is not proven in Lean. `close` is in the Lean program, with the theorem `close_needs_both`. It returns only the state rent: assets left under the authority become unreachable, and re-creating the state account with the same key would let old signed orders be replayed.
+
 ## Why a new program
 
 BloxVault v2 can send SOL, burn or move one token and close. Its upgrade authority is revoked, so it stays that way. The gate is new, with new addresses.
@@ -35,15 +43,16 @@ The executor lists at most 48 accounts. Jupiter routes asked with `maxAccounts=2
 
 ## Privacy (planned, not built)
 
-- A vault key signs and a relayer pays, so the main wallet does not have to appear on chain.
-- Funding would go main wallet, [Privacy Cash](https://github.com/Privacy-Cash/privacy-cash) pool, then vault. A withdrawal from the pool can name any recipient, so the vault receives without signing anything.
-- This only breaks the direct link between sender and receiver. Amounts and timing can still give it away, DeFi actions from the vault are public, and the relayer sees your IP address.
+[Solana Privacy Rings](https://www.helius.dev/docs/privacy.md) by Helius, live on mainnet since 10 November 2026.
 
-Sending privately from the vault means the vault deposits into the pool. From reading their program (commit `f79b82f`, not run here): the depositor only has to sign, with no check that it is a wallet, so a program address can do it through an approved instruction. A deposit proof is valid against the last 100 pool states, so an approval has to be executed soon after it is made. Their service screens depositing addresses. Ask them whether vault addresses are accepted before building this, and do not go around the screening.
+- The default ring hides the asset and the amount. Sender and recipient addresses stay visible. Hiding who pays whom needs an anonymous custom ring, which was not on mainnet when this was written.
+- Their SDK (`@heliuslabs/spr` 0.10 alpha) has experimental support for a program address as the owner of a private balance. The vault would spend it by calling their program as an approved instruction, with the vault address as signer. Not tried here.
+- A program owner needs its own secret nullifier and viewing keys. The SDK's `ProgramOwner` helper uses a fixed nullifier key; `ShieldedPda` accepts a secret one.
+- Private funds are held by their program, so they depend on it as well as on the vault.
 
 ## Open questions
 
-1. Does Privacy Cash accept deposits from a vault address through its service?
+1. Can the vault address deposit into and spend from Privacy Rings? The SDK describes it; it has not been run here.
 2. Do routes through markets that did not run in a mainnet copy (BisonFi, ZeroFi) work from the vault on a live network?
 
 ## Next

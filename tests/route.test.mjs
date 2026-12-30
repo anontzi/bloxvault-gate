@@ -11,6 +11,7 @@ import {
   getAddressEncoder, getBase64EncodedWireTransaction, AccountRole,
 } from '@solana/kit'
 import * as gate from '../sdk/index.mjs'
+import { giveBurnToken } from './burn.mjs'
 import { LEAN_TEST_ID as lean } from './lean-id.mjs'
 
 const file = p => new URL(p, import.meta.url).pathname
@@ -37,6 +38,9 @@ test('real route shapes go through the vault', async () => {
   const svm = new LiteSVM()
   const executor = (await generateKeyPairSigner()).address
   svm.addProgramFromFile(lean, file('../lean/build/gate.so'))
+  // Filled with junk on purpose: the program zeroes it before every use.
+  const scratch = (await generateKeyPairSigner()).address
+  svm.setAccount({ address: scratch, data: new Uint8Array(gate.SCRATCH_LEN).fill(255), executable: false, lamports: lamports(1_000_000_000n), programAddress: lean, space: BigInt(gate.SCRATCH_LEN) })
   svm.addProgramFromFile(executor, file('../program/target/deploy/bloxvault_gate.so'))
   svm.addProgramFromFile(JUPITER, file('./noop/target/deploy/noop.so'))
   svm.warpToSlot(10n)
@@ -65,9 +69,10 @@ test('real route shapes go through the vault', async () => {
   await send([
     { programAddress: gate.SYSTEM_PROGRAM, data: create, accounts: [relayer, stateKey].map(s => ({ address: s.address, role: AccountRole.WRITABLE_SIGNER, signer: s })) },
     gate.initIx({ lean, state: stateKey, vaultKey, network, mldsaPublicKey: mldsa.publicKey })])
-  for (let i = 0; i < gate.PREPARE_STEPS; i++) await send([gate.prepareIx({ lean, state })])
+  for (let i = 0; i < gate.PREPARE_STEPS; i++) await send([gate.prepareIx({ lean, state, scratch })])
   await send([gate.openIx({ executor, payer: relayer, state, done })])
 
+  const burn = await giveBurnToken(svm, authority)
   const keys = { V: authority, ...KNOWN }
   for (const [name, route] of Object.entries(ROUTES)) {
     const accounts = []
@@ -79,8 +84,8 @@ test('real route shapes go through the vault', async () => {
     const action = { program: JUPITER, accounts, data: Uint8Array.from(Buffer.from(route.data, 'base64')) }
     const nonce = gate.nextNonce(Uint8Array.from(svm.getAccount(state).data))
     const order = gate.orderHash({ network, lean, state, nonce, expiry: 1000n, action })
-    await send([gate.approveIx({ lean, state, vaultKey, expiry: 1000n, action, signature: gate.signOrder(order, mldsa.secretKey) })])
-    const cu = await send([gate.executeIx({ executor, relayer, state, done, authority, action })])
+    await send([gate.approveIx({ lean, scratch, state, vaultKey, expiry: 1000n, action, signature: gate.signOrder(order, mldsa.secretKey) })])
+    const cu = await send([gate.executeIx({ executor, relayer, state, done, authority, burn, action })])
     console.log(`  ${name}: ${accounts.length} accounts listed, execute ${size} of 4096 bytes, ${cu} CU without the swap`)
   }
 })
