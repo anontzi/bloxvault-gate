@@ -2,23 +2,47 @@
 
 A self-custody gate to Solana DeFi, owned by you. Every action needs two keys that stay on your device, one of them post-quantum (ML-DSA-44).
 
-**Status: design stage.** There is no program here yet. Nothing is deployed, tested or audited. Do not send funds anywhere for this.
+**Status: experiment, tested locally only. Not deployed, not audited. Do not send funds anywhere for this.**
 
-## What it is meant to do
+## Two programs
 
-- Hold SOL, SPL tokens (including Token-2022) and NFTs
-- Run any action you sign: transfers first, then swaps, perps, lending, staking and LP
-- Fund and send privately through [Privacy Cash](https://github.com/Privacy-Cash/privacy-cash)
-- Never need your main wallet
+| Program | Written in | What it does |
+|---|---|---|
+| `lean/Gate.lean` | Lean, built with [lean-svm](https://github.com/aeyakovenko/lean-svm) | Checks the vault key and the ML-DSA-44 signature and records an approval |
+| `program/` | Rust (Pinocchio) | Holds the funds and runs exactly the approved instruction, once. It can call another program |
 
-## How it works
+## What is proven
 
-1. Make a vault from two new keys: a vault key (Ed25519) and an ML-DSA-44 key.
-2. Fund it.
-3. Pick an action and sign it with both keys on your device.
-4. A relayer sends it. The vault checks both signatures and runs exactly what you signed, once.
+`lean/GateProof.lean` proves, about the Lean program: an approval that succeeds passed both checks, the vault key signing the transaction and ML-DSA-44 verification.
 
-The full design and the open questions are in [DESIGN.md](DESIGN.md).
+What is not proven: the Rust program, what goes into the signed message, that the other Lean instructions never mark an approval, and the compiled bytes (lean-svm certifies its translation, but its read-bounds check reports not certified).
+
+## Tested locally
+
+In LiteSVM, with both programs:
+
+| | Compute units | Transaction size |
+|---|---|---|
+| Approve | about 458,000 | 2,780 bytes |
+| Execute a token transfer | about 8,000 | 429 bytes |
+| Approve and send SOL in one transaction | about 464,000 | 2,968 bytes |
+
+The limit is 4,096 bytes. Refused: a wrong or missing key, a changed action, fee or expiry, a replay, a second run, an expired approval, and an approved instruction that tries to use the relayer's signature.
+
+Not tested yet: a real swap route, Privacy Cash, or any DeFi program on a live network.
+
+## Build and test
+
+Needs Node 20+, the Solana build tools and Lean (`elan`).
+
+```sh
+npm install
+npm run build:lean      # builds lean/build/gate.so and checks the proof
+npm run build:program   # builds the executor for the test address of the Lean program
+npm test
+```
+
+For a real deploy, build the executor with `GATE_LEAN_ID` set to the Lean program's address, and revoke the upgrade authority of both programs: whoever can upgrade either one can take the funds.
 
 ## Related
 

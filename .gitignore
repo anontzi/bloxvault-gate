@@ -4,3 +4,5 @@ target/
 *keys*.json
 *.seed
 .env
+lean/build/
+lean/.lean-svm/

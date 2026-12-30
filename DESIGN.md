@@ -1,47 +1,46 @@
-# Design (draft)
-
-Nothing in this file is built yet.
+# Design
 
 ## Why a new program
 
-BloxVault v2 can send SOL, burn or move one token and close. Its upgrade authority is revoked, so it stays that way. The gate is a new program with new vault addresses.
+BloxVault v2 can send SOL, burn or move one token and close. Its upgrade authority is revoked, so it stays that way. The gate is new, with new addresses.
+
+## Why two programs
+
+The signature checks are written in Lean so they can be proven. Forwarding an instruction with a changing list of accounts did not pass the lean-svm compiler, so a small Rust program does that part. It verifies no signature: it only reads the approval the Lean program recorded in an account only that program can write.
 
 ## Keys
 
 - **Vault key (Ed25519):** made only for this vault. It is not your main wallet and never needs SOL.
-- **ML-DSA-44 key:** made only for this vault, not reused from a v2 vault.
+- **ML-DSA-44 key:** made only for this vault.
 
-The vault address comes from both public keys, so the keys cannot be swapped later. Losing either one locks the funds: there is no recovery.
+Both are locked into a state account when it is created and cannot be swapped later. The funds sit at `["gate", state]` of the executor program. Losing either key locks them: there is no recovery.
 
-## An order
+## An approval
 
-An order commits to: the network, this program, the vault, the next order number, an expiry, the relayer fee, and one instruction to run (program id, every account with its signer and writable flags, and the data).
+The signed bytes are `SHAKE256("bxgate01" | network | Lean program | state | number | expiry slot | fee | action hash)`, where the action hash is `sha256(target program | n | n x (account, flags) | data)`.
 
-## Two transactions
+A new approval replaces the one before it.
 
-A v2 order is already about 3,100 of 4,096 bytes, so a DeFi instruction with many accounts cannot travel with the signatures.
+## Executing
 
-1. **Approve:** both signatures are checked and the hash of the order is stored.
-2. **Execute:** the relayer supplies the instruction. The program checks it against the stored hash, marks the approval used, then calls the target program with the vault as signer.
+The relayer supplies the instruction. The executor checks it against the approved hash, records the approval number as done, calls the target program with the authority as signer, then pays the signed fee. A changed program, account, flag or byte of data does not match. A failed call undoes everything, so the approval can still be used until it expires.
 
-A changed program, account, flag or byte of data does not match the hash. Limits such as minimum output on a swap live in the instruction data, so they are signed too.
+Small actions fit approve and execute in one transaction. Larger ones use two.
 
-## Privacy
+## Privacy (planned, not built)
 
-- Orders are signed by the vault key, and a relayer pays the fee, so the main wallet does not have to appear on chain.
-- Funding goes main wallet, Privacy Cash pool, then vault.
+- A vault key signs and a relayer pays, so the main wallet does not have to appear on chain.
+- Funding would go main wallet, Privacy Cash pool, then vault.
 - This only breaks the direct link between sender and receiver. Amounts and timing can still give it away, DeFi actions from the vault are public, and the relayer sees your IP address.
 
-## Open questions, to test first
+## Open questions
 
-1. Can a vault (a program address) deposit into Privacy Cash? Its relayer screens the depositing address.
+1. Can a program address deposit into Privacy Cash? Its relayer screens the depositing address.
 2. Do the accounts of a real swap route fit in the execute transaction?
-3. Is the compute budget enough for both steps?
 
-## Order of work
+## Next
 
 1. The two tests above
-2. Hold and withdraw SOL, SPL tokens and NFTs
-3. Swaps
-4. Perps
-5. Lending, staking and LP
+2. Swaps
+3. Perps
+4. Lending, staking and LP
