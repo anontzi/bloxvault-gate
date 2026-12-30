@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Signed balance floors, checked by a second Lean program (`lean/Guard.lean`) with proofs for tokens and SOL.
+- Percolator test: the vault opens an account, deposits, goes long, closes and withdraws.
+- The executor wraps and unwraps native SOL as part of the signed action. The order hash now covers both.
+- Ran Jupiter swaps from the vault on a copy of mainnet (Raydium CLMM, Whirlpool).
 - The executor lists up to 48 accounts (was 24, too few for real Jupiter routes).
 - Test that real route shapes fit and go through the vault.
 - Lean program (`lean/Gate.lean`, built with lean-svm): checks both signatures and records an approval.

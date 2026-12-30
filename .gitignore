@@ -6,3 +6,4 @@ target/
 .env
 lean/build/
 lean/.lean-svm/
+tests/percolator/

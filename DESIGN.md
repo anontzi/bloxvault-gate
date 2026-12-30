@@ -17,7 +17,7 @@ Both are locked into a state account when it is created and cannot be swapped la
 
 ## An approval
 
-The signed bytes are `SHAKE256("bxgate01" | network | Lean program | state | number | expiry slot | fee | action hash)`, where the action hash is `sha256(target program | n | n x (account, flags) | data)`.
+The signed bytes are `SHAKE256("bxgate01" | network | Lean program | state | number | expiry slot | fee | action hash)`, where the action hash is `sha256(target program | wrap lamports | unwrap flag | n | n x (account, flags) | data)`.
 
 A new approval replaces the one before it.
 
@@ -29,7 +29,7 @@ Small actions fit approve and execute in one transaction. Larger ones use two.
 
 ## Swaps
 
-An approval carries one instruction. A token to token swap is one approval: whoever relays can create the token accounts it needs, paying their rent. A swap from SOL needs the SOL wrapped first, which is a second approval (move SOL to the vault's wrapped SOL account).
+An approval carries one instruction. A token to token swap is one approval: whoever relays can create the token accounts it needs, paying their rent. A swap with native SOL is also one approval: the signed action says how many lamports the executor wraps before the instruction and whether it unwraps afterwards.
 
 The executor lists at most 48 accounts. Jupiter routes asked with `maxAccounts=20` listed 26 to 28.
 
@@ -44,7 +44,7 @@ Sending privately from the vault means the vault deposits into the pool. From re
 ## Open questions
 
 1. Does Privacy Cash accept deposits from a vault address through its service?
-2. Does a swap through Jupiter run from the vault on a copy of mainnet? The sizes of real routes fit.
+2. Do routes through markets that did not run in a mainnet copy (BisonFi, ZeroFi) work from the vault on a live network?
 
 ## Next
 
@@ -52,3 +52,7 @@ Sending privately from the vault means the vault deposits into the pool. From re
 2. Swaps
 3. Perps
 4. Lending, staking and LP
+
+## Floors
+
+Signing an exact instruction fixes what is asked for, not what comes back. A floor fixes the least that must remain in an account. The check only reads accounts, so it can be written and proven in Lean: the executor cannot be, because it has to call programs such as Jupiter and Percolator, which lean-svm's cross-program calls do not cover.

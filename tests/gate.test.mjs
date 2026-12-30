@@ -9,7 +9,7 @@ import {
   getAddressEncoder, getBase64EncodedWireTransaction, AccountRole,
 } from '@solana/kit'
 import * as gate from '../sdk/index.mjs'
-import { LEAN_TEST_ID as lean } from './lean-id.mjs'
+import { LEAN_TEST_ID as lean, GUARD_TEST_ID as guard } from './lean-id.mjs'
 
 const file = p => new URL(p, import.meta.url).pathname
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', SOL = 1_000_000_000n
@@ -70,6 +70,7 @@ before(async () => {
   svm = new LiteSVM()
   executor = (await generateKeyPairSigner()).address
   svm.addProgramFromFile(lean, file('../lean/build/gate.so'))
+  svm.addProgramFromFile(guard, file('../lean/build/guard.so'))
   svm.addProgramFromFile(executor, file('../program/target/deploy/bloxvault_gate.so'))
   ;[relayer, vaultKey, stateKey] = await Promise.all([1, 2, 3].map(() => generateKeyPairSigner()))
   state = stateKey.address
@@ -171,4 +172,66 @@ test('a failing instruction leaves the approval unused', async () => {
   const action = tokenSend(10_000_000n)
   assert.ok((await send([approve(action)])).ok)
   await refused(execute(action), 'more than the vault holds')
+})
+
+test('native SOL is wrapped for the instruction and unwrapped after it', async () => {
+  const wsol = await gate.wsolAccount(authority), dest = (await generateKeyPairSigner()).address
+  const RENT = 2_039_280n
+  const native = (owner) => {
+    const d = new Uint8Array(165), v = new DataView(d.buffer)
+    d.set(enc.encode(gate.WSOL), 0); d.set(enc.encode(owner), 32); d[108] = 1
+    v.setUint32(109, 1, true); v.setBigUint64(113, RENT, true)
+    return d
+  }
+  const put = (k, owner) => svm.setAccount({ address: k, data: native(owner), executable: false, lamports: lamports(RENT), programAddress: TOKEN, space: 165n })
+  put(wsol, authority); put(dest, relayer.address)
+  svm.airdrop(authority, lamports(SOL))
+  svm.warpToSlot(30n)
+  const spend = SOL / 10n
+  const move = { ...tokenSend(spend - 1000n, dest), wrap: spend, unwrap: true, wsol }
+  move.accounts[0] = { address: wsol, writable: true }
+  assert.ok((await send([approve(move)])).ok)
+  await refused(execute({ ...move, wrap: spend + 1n }), 'a changed wrap amount')
+  await refused(execute({ ...move, unwrap: false }), 'a skipped unwrap')
+  await refused(execute({ ...move, wsol: dest }), "another account than the vault's wrapped SOL")
+  const before = bal(authority)
+  const r = await send([execute(move)])
+  assert.ok(r.ok, r.err + r.logs)
+  assert.equal(held(dest), spend - 1000n)
+  // What the instruction did not spend returns as SOL, with the wrapped account's rent.
+  assert.equal(bal(authority), before - spend + 1000n + RENT)
+  assert.equal(bal(wsol), 0n)
+})
+
+test('signed floors, checked by the Lean guard, stop a result the signer did not ask for', async () => {
+  svm.warpToSlot(40n)
+  setToken(vaultToken, tokenAccount(authority, 1_000_000n))
+  setToken(destToken, tokenAccount(relayer.address, 0n))
+  const send100 = floors => ({ ...tokenSend(100n), floors, guard })
+  const run = async action => { assert.ok((await send([approve(action)])).ok); return action }
+
+  await refused(execute(await run(send100([{ account: vaultToken, atLeast: 999_901n }]))), 'more spent than signed')
+  const good = await run(send100([{ account: vaultToken, atLeast: 999_900n }]))
+  await refused(execute({ ...good, floors: [] }), 'floors removed by the relayer')
+  await refused(execute({ ...good, floors: [{ account: vaultToken, atLeast: 0n }] }), 'a floor lowered by the relayer')
+  await refused(execute({ ...good, guard: lean }), 'another program in place of the guard')
+  assert.ok((await send([execute(good)])).ok)
+  assert.equal(held(vaultToken), 999_900n)
+
+  // The balance stays, but control of the account does not: refused.
+  const thief = (await generateKeyPairSigner()).address
+  const onVaultToken = (bytes, extra) => ({ program: TOKEN, data: Uint8Array.from(bytes), accounts: [{ address: vaultToken, writable: true }, ...extra, { address: authority, signer: true }],
+    floors: [{ account: vaultToken, atLeast: 0n }], guard })
+  await refused(execute(await run(onVaultToken([6, 2, 1, ...enc.encode(thief)], []))), 'a changed owner')
+  const d = new Uint8Array(9); d[0] = 4; new DataView(d.buffer).setBigUint64(1, 500n, true)
+  await refused(execute(await run(onVaultToken(d, [{ address: thief }]))), 'a new delegate')
+
+  // The authority's own SOL.
+  const dest = (await generateKeyPairSigner()).address
+  svm.airdrop(authority, lamports(SOL))
+  const spend = SOL / 100n, keep = bal(authority) - spend
+  const sol = atLeast => ({ ...solSend(dest, spend), floors: [{ account: authority, atLeast }], guard })
+  await refused(execute(await run(sol(keep + 1n))), 'less SOL left than signed')
+  assert.ok((await send([execute(await run(sol(keep)))])).ok)
+  assert.equal(bal(authority), keep)
 })

@@ -4,22 +4,31 @@ A self-custody gate to Solana DeFi, owned by you. Every action needs two keys th
 
 **Status: experiment, tested locally only. Not deployed, not audited. Do not send funds anywhere for this.**
 
-## Two programs
+## Three programs
 
 | Program | Written in | What it does |
 |---|---|---|
 | `lean/Gate.lean` | Lean, built with [lean-svm](https://github.com/aeyakovenko/lean-svm) | Checks the vault key and the ML-DSA-44 signature and records an approval |
 | `program/` | Rust (Pinocchio) | Holds the funds and runs exactly the approved instruction, once. It can call another program |
+| `lean/Guard.lean` | Lean, built with lean-svm | Checks a signed balance floor after the instruction. Read-only |
+
+## Floors
+
+An order can carry up to 4 floors: a token account of the vault, or the vault's SOL, must still hold at least a given amount after the instruction. The floors are part of the signed message, so the relayer can't remove or lower them. The executor calls the guard once per floor, and if a floor is not met the whole transaction fails. For a token account the guard also requires that the vault still owns it and that no delegate or close authority was added.
+
+Accounts without a floor are not checked. What the instruction does with them is limited only by the instruction you signed.
 
 ## What is proven
 
 `lean/GateProof.lean` proves, about the Lean program: an approval that succeeds passed both checks, the vault key signing the transaction and ML-DSA-44 verification.
 
-What is not proven: the Rust program, what goes into the signed message, that the other Lean instructions never mark an approval, and the compiled bytes (lean-svm certifies its translation, but its read-bounds check reports not certified).
+`lean/GuardProof.lean` proves, about the guard: if it succeeds, the token account is a live account of the vault with no delegate or close authority and holds at least the floor (`floor_holds`), or the SOL balance is at least the floor (`sol_floor_holds`).
+
+What is not proven: the Rust program (including that it calls the guard), what goes into the signed message, that the other Lean instructions never mark an approval, and the compiled bytes (lean-svm certifies its translation, but its read-bounds check reports not certified).
 
 ## Tested locally
 
-In LiteSVM, with both programs:
+In LiteSVM, with all three programs:
 
 | | Compute units | Transaction size |
 |---|---|---|
@@ -33,7 +42,30 @@ The limit is 4,096 bytes. Refused: a wrong or missing key, a changed action, fee
 
 The two route shapes are Jupiter's answers with `maxAccounts=20`, run against a program that accepts anything, so they show a route fits, not that the swap works. The vault lists at most 48 accounts, and routes asked with `maxAccounts=40` were larger than that, so a client has to ask for small routes.
 
-Not tested yet: a swap through Jupiter itself, Privacy Cash (see [DESIGN.md](DESIGN.md)), or any DeFi program on a live network.
+### Percolator perps
+
+The vault traded on [Percolator](https://github.com/aeyakovenko/percolator-prog)'s own program, unchanged: open an account, deposit USDC, go long 0.1 coin, close and withdraw, each as an approved instruction with the vault as the trader. Deposit and withdraw carried floors. The test creates its own market, price feed and counterparty, so a live market has not been tried. It is skipped unless `tests/percolator/percolator.so` is there (built from commit `a6c7e9d`).
+
+### Jupiter swaps on a copy of mainnet
+
+On 31 December 2026 both programs ran in LiteSVM next to Jupiter and the markets copied from mainnet, with the vault's token balance written into the copy. No real funds and no live transaction.
+
+| Swap | Hops | Token programs |
+|---|---|---|
+| USDC to SOL (wrapped), Raydium CLMM and Whirlpool | 1 | Token |
+| USDC to JUP, USDC to BONK, JUP to USDC, BONK to SOL | 1 | Token |
+| SOL (wrapped) to BONK | 1 | Token |
+| SOL (wrapped) to USDC | 2 | Token |
+| BONK to JUP, JUP to BONK | 2 | Token |
+| USDC to PYUSD, PYUSD to SOL (wrapped) | 1 | Token and Token-2022 |
+
+Every swap delivered at least the signed minimum. Token-2022 mints with transfer fees or transfer hooks are not tested.
+
+Routes through BisonFi and ZeroFi failed in the copy, and failed the same way from an ordinary wallet without the vault, so those markets are not tested.
+
+Native SOL: the executor wraps it before the swap and unwraps it after, in the same transaction and as part of the signed action. SOL to USDC, USDC to SOL and SOL to BONK ran this way on a mainnet copy, and the unit tests cover a changed wrap amount, a skipped unwrap and a wrong wrapped-SOL account.
+
+Not tested yet: Privacy Cash (see [DESIGN.md](DESIGN.md)), or any transaction on a live network.
 
 ## Build and test
 
@@ -41,13 +73,13 @@ Needs Node 20+, the Solana build tools and Lean (`elan`).
 
 ```sh
 npm install
-npm run build:lean      # builds lean/build/gate.so and checks the proof
-npm run build:program   # builds the executor for the test address of the Lean program
+npm run build:lean      # builds lean/build/gate.so and guard.so and checks the proofs
+npm run build:program   # builds the executor for the test addresses of the Lean programs
 npm run build:noop      # the stand-in program for the route test
 npm test
 ```
 
-For a real deploy, build the executor with `GATE_LEAN_ID` set to the Lean program's address, and revoke the upgrade authority of both programs: whoever can upgrade either one can take the funds.
+For a real deploy, build the executor with `GATE_LEAN_ID` and `GATE_GUARD_ID` set to the addresses of the two Lean programs. Whoever can upgrade any of the three programs can take the funds or switch off a check, so a program nobody can change needs all three upgrade authorities revoked.
 
 ## Related
 

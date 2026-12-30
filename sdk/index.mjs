@@ -8,6 +8,9 @@ export const STATE_LEN = 36560
 export const PREPARE_STEPS = 22
 export const NETWORK = { devnet: 1n, mainnet: 2n }
 export const SYSTEM_PROGRAM = address('11111111111111111111111111111111')
+export const TOKEN_PROGRAM = address('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+export const ATA_PROGRAM = address('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
+export const WSOL = address('So11111111111111111111111111111111111111112')
 
 const enc = getAddressEncoder()
 const concat = parts => Uint8Array.from(parts.flatMap(p => [...p]))
@@ -31,9 +34,29 @@ export const prepareIx = ({ lean, state }) => ({ programAddress: lean, data: new
 // ---- approve ----
 const flagsOf = a => (a.signer ? 1 : 0) | (a.writable ? 2 : 0)
 
-/** `action` = { program, accounts: [{ address, signer, writable, keypair? }], data } */
+/** The authority's wrapped SOL account, used by `wrap` and `unwrap`. */
+export const wsolAccount = async authority =>
+  (await getProgramDerivedAddress({ programAddress: ATA_PROGRAM, seeds: [enc.encode(authority), enc.encode(TOKEN_PROGRAM), enc.encode(WSOL)] }))[0]
+
+/** Wrap, unwrap and the floors, as the program reads them. */
+function guardsOf(a) {
+  const floors = a.floors ?? []
+  return concat([u64(a.wrap ?? 0n), [a.unwrap ? 1 : 0], [floors.length], ...floors.map(f => {
+    const at = a.accounts.findIndex(x => x.address === f.account)
+    if (at < 0) throw new Error('a floor must be on one of the instruction accounts')
+    return [at, ...u64(f.atLeast)]
+  })])
+}
+
+/** `action` = { program, accounts: [{ address, signer, writable, keypair? }], data, wrap?, unwrap?, wsol?, floors?, guard? }.
+ * `wrap` lamports of native SOL are wrapped before the instruction; `unwrap` turns wrapped SOL back after it.
+ * Either one needs `wsol`, the authority's wrapped SOL account.
+ * `floors` = [{ account, atLeast }]: after the instruction that token account of the authority (or the authority's
+ * own SOL, when `account` is the authority) still holds at least `atLeast`. At most 4. They need `guard`, the Lean
+ * guard program the executor was built with. */
 export const actionHash = action => sha256(concat([
   enc.encode(action.program),
+  guardsOf(action),
   [action.accounts.length],
   ...action.accounts.flatMap(a => [enc.encode(a.address), [flagsOf(a)]]),
   action.data,
@@ -61,9 +84,10 @@ export function executeIx({ executor, relayer, state, done, authority, action })
     if (a.signer && a.address !== authority) return signs(a.keypair, a.writable)
     return a.writable ? rw(a.address) : ro(a.address)
   })
+  const sol = (action.wrap ?? 0n) > 0n || action.unwrap ? [rw(action.wsol), ro(TOKEN_PROGRAM)] : []
   return {
     programAddress: executor,
-    accounts: [signs(relayer, true), ro(state), rw(done), rw(authority), ro(SYSTEM_PROGRAM), ro(action.program), ...inner],
-    data: concat([[1, action.accounts.length], action.accounts.map(flagsOf), action.data]),
+    accounts: [signs(relayer, true), ro(state), rw(done), rw(authority), ro(SYSTEM_PROGRAM), ro(action.program), ...sol, ...inner, ...(action.floors?.length ? [ro(action.guard)] : [])],
+    data: concat([[1], guardsOf(action), [action.accounts.length], action.accounts.map(flagsOf), action.data]),
   }
 }
