@@ -4,6 +4,13 @@ A self-custody gate to Solana DeFi, owned by you. Every action needs two keys th
 
 **Status: experiment, tested locally only. Not deployed, not audited. Do not send funds anywhere for this.**
 
+## BBLX is at the core
+
+- **Every new vault buys BBLX.** When a vault is created, the app spends 0.02 SOL on BBLX and puts it into the vault.
+- **Every transaction burns 69 BBLX** from the vault.
+
+The burn is enforced on chain by the executor program. The purchase is done by the app, which is still being built: the programs do not require it.
+
 ## Burn
 
 Every executed order burns 69 BBLX from the vault, enforced by the executor program. A vault holding less can not run an order until more is sent to it. The mint is set when the program is built (`GATE_BURN_MINT`). Closing does not burn.

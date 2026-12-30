@@ -4,6 +4,7 @@
 
 - The vault state is 20,664 bytes (was 36,560). The ML-DSA workspace moved to a scratch account that one deployment shares and that is zeroed before every use; `prepare`, `approve` and `close` take it as their last account.
 - Every executed order burns 69 BBLX from the vault.
+- README: BBLX is at the core. The app (in progress) buys 0.02 SOL of BBLX into each new vault.
 - New `close` instruction (both signatures), proven `close_needs_both`.
 
 ## Unreleased
