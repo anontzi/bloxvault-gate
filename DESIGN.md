@@ -27,20 +27,28 @@ The relayer supplies the instruction. The executor checks it against the approve
 
 Small actions fit approve and execute in one transaction. Larger ones use two.
 
+## Swaps
+
+An approval carries one instruction. A token to token swap is one approval: whoever relays can create the token accounts it needs, paying their rent. A swap from SOL needs the SOL wrapped first, which is a second approval (move SOL to the vault's wrapped SOL account).
+
+The executor lists at most 48 accounts. Jupiter routes asked with `maxAccounts=20` listed 26 to 28.
+
 ## Privacy (planned, not built)
 
 - A vault key signs and a relayer pays, so the main wallet does not have to appear on chain.
-- Funding would go main wallet, Privacy Cash pool, then vault.
+- Funding would go main wallet, [Privacy Cash](https://github.com/Privacy-Cash/privacy-cash) pool, then vault. A withdrawal from the pool can name any recipient, so the vault receives without signing anything.
 - This only breaks the direct link between sender and receiver. Amounts and timing can still give it away, DeFi actions from the vault are public, and the relayer sees your IP address.
+
+Sending privately from the vault means the vault deposits into the pool. From reading their program (commit `f79b82f`, not run here): the depositor only has to sign, with no check that it is a wallet, so a program address can do it through an approved instruction. A deposit proof is valid against the last 100 pool states, so an approval has to be executed soon after it is made. Their service screens depositing addresses. Ask them whether vault addresses are accepted before building this, and do not go around the screening.
 
 ## Open questions
 
-1. Can a program address deposit into Privacy Cash? Its relayer screens the depositing address.
-2. Do the accounts of a real swap route fit in the execute transaction?
+1. Does Privacy Cash accept deposits from a vault address through its service?
+2. Does a swap through Jupiter run from the vault on a copy of mainnet? The sizes of real routes fit.
 
 ## Next
 
-1. The two tests above
+1. The two questions above
 2. Swaps
 3. Perps
 4. Lending, staking and LP

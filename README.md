@@ -26,10 +26,14 @@ In LiteSVM, with both programs:
 | Approve | about 458,000 | 2,780 bytes |
 | Execute a token transfer | about 8,000 | 429 bytes |
 | Approve and send SOL in one transaction | about 464,000 | 2,968 bytes |
+| Execute a USDC to SOL route shape (26 accounts) | about 12,000 without the swap | 890 bytes |
+| Execute a SOL to BONK route shape (28 accounts) | about 13,000 without the swap | 990 bytes |
 
 The limit is 4,096 bytes. Refused: a wrong or missing key, a changed action, fee or expiry, a replay, a second run, an expired approval, and an approved instruction that tries to use the relayer's signature.
 
-Not tested yet: a real swap route, Privacy Cash, or any DeFi program on a live network.
+The two route shapes are Jupiter's answers with `maxAccounts=20`, run against a program that accepts anything, so they show a route fits, not that the swap works. The vault lists at most 48 accounts, and routes asked with `maxAccounts=40` were larger than that, so a client has to ask for small routes.
+
+Not tested yet: a swap through Jupiter itself, Privacy Cash (see [DESIGN.md](DESIGN.md)), or any DeFi program on a live network.
 
 ## Build and test
 
@@ -39,6 +43,7 @@ Needs Node 20+, the Solana build tools and Lean (`elan`).
 npm install
 npm run build:lean      # builds lean/build/gate.so and checks the proof
 npm run build:program   # builds the executor for the test address of the Lean program
+npm run build:noop      # the stand-in program for the route test
 npm test
 ```
 

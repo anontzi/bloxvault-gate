@@ -7,7 +7,8 @@
   "scripts": {
     "build:lean": "sh lean/build.sh",
     "build:program": "GATE_LEAN_ID=${GATE_LEAN_ID:-$(node tests/lean-id.mjs)} cargo build-sbf --arch v3 --manifest-path program/Cargo.toml",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "build:noop": "cargo build-sbf --arch v3 --manifest-path tests/noop/Cargo.toml"
   },
   "engines": {
     "node": ">=20"

@@ -24,14 +24,14 @@ use pinocchio::{
 };
 use pinocchio_system::instructions::{Allocate, Assign, Transfer};
 
-program_entrypoint!(process, 32);
+program_entrypoint!(process, 64);
 no_allocator!();
 nostd_panic_handler!();
 
 /// The Lean program whose approvals are obeyed. Fixed when this program is built.
 pub const LEAN_PROGRAM: Pubkey = pinocchio_pubkey::from_str(env!("GATE_LEAN_ID"));
-/// The most accounts an inner instruction can have.
-pub const MAX_INNER: usize = 24;
+/// The most accounts an inner instruction can list. Real Jupiter routes asked with `maxAccounts=20` list 26 to 28.
+pub const MAX_INNER: usize = 48;
 const SIGNER: u8 = 1;
 const WRITABLE: u8 = 2;
 
