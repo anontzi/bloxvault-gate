@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Opening a vault now buys its BBLX: 0.02 SOL through Jupiter, with 5% slippage checked on chain against the BBLX pool. Not on mainnet yet.
 - Ran the 0.1 SOL vault setup on mainnet: rent, a 0.02 SOL BBLX buy into the vault, then one order with its burn.
 - First mainnet order from a test vault: ML-DSA verified on chain, balance floor checked, 69 BBLX burned.
 - Deployed the gate, executor and balance guard to Solana mainnet (upgradeable, not audited, no live vault yet). Addresses are in the README.

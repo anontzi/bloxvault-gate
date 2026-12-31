@@ -12,6 +12,7 @@ import {
 } from '@solana/kit'
 import * as gate from '../sdk/index.mjs'
 import { giveBurnToken } from './burn.mjs'
+import { prepareOpen } from './open.mjs'
 import { LEAN_TEST_ID as lean, GUARD_TEST_ID as guard } from './lean-id.mjs'
 
 const file = p => new URL(p, import.meta.url).pathname
@@ -139,7 +140,7 @@ before(async () => {
   svm.setAccount({ address: state, data: new Uint8Array(gate.STATE_LEN), executable: false, lamports: lamports(1_000_000_000n), programAddress: lean, space: BigInt(gate.STATE_LEN) })
   await must([gate.initIx({ lean, state: stateKey, vaultKey, network: gate.NETWORK.devnet, mldsaPublicKey: mldsa.publicKey })])
   for (let i = 0; i < gate.PREPARE_STEPS; i++) await must([gate.prepareIx({ lean, state, scratch })])
-  await must([gate.openIx({ executor, payer, state, done })])
+  await must([gate.openIx({ executor, payer, state, done, ...await prepareOpen(svm, { executor, state, authority: vault }) })])
   burn = await giveBurnToken(svm, vault)
   svm.airdrop(vault, lamports(1_000_000_000n))
   vaultUsdc = (await generateKeyPairSigner()).address

@@ -90,8 +90,33 @@ export const closeIx = ({ lean, state, scratch, vaultKey, expiry, signature }) =
 export const nextNonce = stateData => new DataView(stateData.buffer, stateData.byteOffset).getBigUint64(48, true)
 
 // ---- executor program ----
-export const openIx = ({ executor, payer, state, done }) =>
-  ({ programAddress: executor, data: Uint8Array.of(0), accounts: [signs(payer, true), ro(state), rw(done), ro(SYSTEM_PROGRAM)] })
+export const JUPITER = address('JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4')
+export const BUY_LAMPORTS = 20_000_000n
+
+/** The address that signs the opening buy, and its wrapped SOL account. It holds nothing but the SOL being spent. */
+export async function buyerOf(executor, state) {
+  const buyer = (await getProgramDerivedAddress({ programAddress: executor, seeds: ['buy', enc.encode(state)] }))[0]
+  return { buyer, wsol: await wsolAccount(buyer) }
+}
+
+/** What the program requires of the opening buy, from the pool account's bytes and its two reserve balances. */
+export function poolMinimum(poolData, base, quote) {
+  const v = new DataView(poolData.buffer, poolData.byteOffset)
+  const virtual = v.getBigUint64(245, true) | (v.getBigInt64(253, true) << 64n)
+  return base * BUY_LAMPORTS / (quote + virtual + BUY_LAMPORTS) * 95n / 100n
+}
+
+/** Buy the vault its BBLX and open it. `swap` = { accounts: [{ address, signer, writable }], data }: a Jupiter swap of
+ * 0.02 SOL from the buyer's wrapped SOL account into `passing` (the buyer's own BBLX account), with the buyer as its authority.
+ * The three token accounts must exist. `pool` = { address, base, quote }, the BBLX pool and its two reserve accounts.
+ * The program requires 95% of the pool price (see `poolMinimum`); `minOut` can only ask for more.
+ * The Pump AMM charges the buyer rent for its volume account: send the buyer some SOL first (0.01 is plenty); what is left comes back. */
+export const openIx = ({ executor, payer, state, done, buyer, wsol, passing, burn, pool, minOut = 0n, swap }) => ({
+  programAddress: executor,
+  accounts: [signs(payer, true), ro(state), rw(done), ro(SYSTEM_PROGRAM), rw(buyer), rw(wsol), ro(TOKEN_PROGRAM), rw(burn.account), ro(burn.mint), ro(JUPITER), rw(passing), ro(burn.tokenProgram), ro(pool.address), ro(pool.base), ro(pool.quote),
+    ...swap.accounts.map(a => a.writable ? rw(a.address) : ro(a.address))],
+  data: concat([[0], u64(minOut), [swap.accounts.length], swap.accounts.map(flagsOf), swap.data]),
+})
 
 export function executeIx({ executor, relayer, state, done, authority, burn, action }) {
   const inner = action.accounts.map(a => {

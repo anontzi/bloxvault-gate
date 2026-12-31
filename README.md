@@ -18,10 +18,13 @@ All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5
 
 ## BBLX is at the core
 
-- **Every new vault buys BBLX.** When a vault is created, the app spends 0.02 SOL on BBLX and puts it into the vault.
+- **Every new vault buys BBLX.** A vault runs no order until it is opened, and opening it swaps 0.02 SOL into BBLX through Jupiter, delivered to the vault.
+- **5% slippage, enforced by the program.** The vault must receive at least 95% of what 0.02 SOL buys at the reserves of the [BBLX pool](https://solscan.io/account/Ek2LqUWXzBt3rLu7W8qZo5GBq8Piz2KKPv8qhrLesTKX), or the opening fails.
 - **Every transaction burns 69 BBLX** from the vault.
 
-The burn is enforced on chain by the executor program. The purchase is done by the app, which is still being built: the programs do not require it.
+Both rules are in the executor program; neither is proven in Lean. **The enforced buy is not on mainnet yet:** the deployed executor still opens a vault without it, until it is upgraded.
+
+The price check reads the Pump AMM pool account. If that layout changes, new vaults cannot be opened until the executor is upgraded; vaults already open are not affected.
 
 ## Roadmap
 
@@ -118,10 +121,11 @@ npm install
 npm run build:lean      # builds lean/build/gate.so and guard.so and checks the proofs
 npm run build:program   # builds the executor for the test addresses of the Lean programs
 npm run build:noop      # the stand-in program for the route test
+npm run build:standin   # the stand-in for Jupiter in the opening buy
 npm test
 ```
 
-For a real deploy, build the executor with `GATE_LEAN_ID` and `GATE_GUARD_ID` set to the addresses of the two Lean programs. Whoever can upgrade any of the three programs can take the funds or switch off a check, so a program nobody can change needs all three upgrade authorities revoked.
+For a real deploy, build the executor with `GATE_LEAN_ID` and `GATE_GUARD_ID` set to the addresses of the two Lean programs, `GATE_BURN_MINT` to BBLX and `GATE_BURN_POOL` to its pool. Whoever can upgrade any of the three programs can take the funds or switch off a check, so a program nobody can change needs all three upgrade authorities revoked.
 
 ## ML-DSA multisig
 

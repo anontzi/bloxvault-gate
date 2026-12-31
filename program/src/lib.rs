@@ -8,8 +8,18 @@
 //! instruction. The mint is fixed when the program is built. A vault holding less than that can not run an order
 //! until more is sent to it.
 //!
+//! Opening buys: a vault can run no order until `open` has swapped 0.02 SOL into BBLX through Jupiter. The swap is
+//! signed by a separate address, `["buy", state]`, which holds nothing but that SOL, so whatever route the caller
+//! passes can not touch the vault. What it bought is then moved into the authority's BBLX account. 5% slippage, checked
+//! here and not by the app: the account must receive at least 95% of what 0.02 SOL buys at the current reserves of the
+//! BBLX pool (before pool fees), whatever route was used.
+//!
 //! Instructions
-//! - 0 open     [payer (signer, writable), state, done (writable), system program]
+//! - 0 open     [payer (signer, writable), state, done (writable), system program, buyer (writable),
+//!               buyer wrapped SOL account (writable), Token program, authority BBLX account (writable), BBLX mint,
+//!               Jupiter program, buyer BBLX account (writable), token program of BBLX, BBLX pool, pool BBLX reserve,
+//!               pool wrapped SOL reserve, then the accounts of the swap, in its own order]
+//!              data: 0 | minimum BBLX out u64 | n u8 | n flag bytes | swap data
 //! - 1 execute  [relayer (signer, writable), state, done (writable), authority (writable), system program,
 //!               target program, burn token account (writable), burn mint (writable), its token program,
 //!               then the accounts of the inner instruction, in its own order]
@@ -52,6 +62,14 @@ pub const GUARD_PROGRAM: Pubkey = pinocchio_pubkey::from_str(env!("GATE_GUARD_ID
 pub const BURN_MINT: Pubkey = pinocchio_pubkey::from_str(env!("GATE_BURN_MINT"));
 /// How many whole tokens each order burns.
 pub const BURN_TOKENS: u64 = 69;
+/// The only program the opening buy goes through.
+pub const JUPITER: Pubkey = pinocchio_pubkey::pubkey!("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
+/// What opening a vault spends on BBLX.
+pub const BUY_LAMPORTS: u64 = 20_000_000;
+/// The BBLX / SOL pool (Pump AMM) whose reserves price the opening buy.
+pub const BURN_POOL: Pubkey = pinocchio_pubkey::from_str(env!("GATE_BURN_POOL"));
+/// The most, in percent, the opening buy may fall short of the pool price.
+pub const SLIPPAGE: u64 = 5;
 /// The most accounts an inner instruction can list. Real Jupiter routes asked with `maxAccounts=20` list 26 to 28.
 pub const MAX_INNER: usize = 48;
 const TOKEN_PROGRAM: Pubkey = pinocchio_pubkey::pubkey!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
@@ -84,6 +102,7 @@ enum Fail {
     Expired,
     WrongAction,
     WrongTarget,
+    BoughtTooLittle,
 }
 impl From<Fail> for ProgramError {
     fn from(f: Fail) -> Self {
@@ -93,7 +112,7 @@ impl From<Fail> for ProgramError {
 
 fn process(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     match data.split_first() {
-        Some((0, [])) => open(program_id, accounts),
+        Some((0, rest)) => open(program_id, accounts, rest),
         Some((1, rest)) => execute(program_id, accounts, rest),
         _ => Err(Fail::BadInstruction.into()),
     }
@@ -106,14 +125,101 @@ fn check_state(state: &AccountInfo) -> ProgramResult {
     Ok(())
 }
 
-/// Make the `done` account of a state. Anyone can pay for it.
-fn open(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
-    let [payer, state, done, _system, ..] = accounts else { return Err(Fail::BadAccounts.into()) };
+/// Buy the vault its BBLX, then make the `done` account of its state. Anyone can pay for it.
+fn open(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
+    let [payer, state, done, system, buyer, wsol, token_program, bought, mint, jupiter, passing, burn_program, pool, pool_base, pool_quote, inner @ ..] = accounts else { return Err(Fail::BadAccounts.into()) };
+    if data.len() < 9 {
+        return Err(Fail::BadInstruction.into());
+    }
+    let n = data[8] as usize;
+    let rest = &data[9..];
+    if n > MAX_INNER || inner.len() != n || rest.len() < n {
+        return Err(Fail::BadInstruction.into());
+    }
+    let (flags, swap) = rest.split_at(n);
+    if !payer.is_signer() || system.key() != &pinocchio_system::ID || token_program.key() != &TOKEN_PROGRAM || jupiter.key() != &JUPITER {
+        return Err(Fail::BadAccounts.into());
+    }
     check_state(state)?;
     let (address, bump) = find_program_address(&[b"done", state.key()], program_id);
     if done.key() != &address || done.is_owned_by(program_id) {
         return Err(Fail::BadAccounts.into());
     }
+
+    // What is bought ends up in the authority's own BBLX account.
+    let (authority, _) = find_program_address(&[b"gate", state.key()], program_id);
+    let token = mint.owner();
+    if mint.key() != &BURN_MINT || burn_program.key() != token || (token != &TOKEN_PROGRAM && token != &TOKEN_2022_PROGRAM) || !bought.is_owned_by(token) {
+        return Err(Fail::BadAccounts.into());
+    }
+    if bought.try_borrow_data()?.get(..64).map(|d| d[..32] == BURN_MINT[..] && d[32..] == authority[..]) != Some(true) {
+        return Err(Fail::BadAccounts.into());
+    }
+    let decimals = *mint.try_borrow_data()?.get(44).ok_or(Fail::BadAccounts)?;
+    // Priced before the swap moves the pool.
+    let (tokens, sol) = pool_price(pool, pool_base, pool_quote)?;
+
+    // The buyer: its own address, its own wrapped SOL account, nothing of the vault's.
+    let (buyer_address, buyer_bump) = find_program_address(&[b"buy", state.key()], program_id);
+    let (expected, _) = find_program_address(&[&buyer_address, &TOKEN_PROGRAM, &WSOL], &ATA_PROGRAM);
+    if buyer.key() != &buyer_address || wsol.key() != &expected || !wsol.is_owned_by(&TOKEN_PROGRAM) {
+        return Err(Fail::BadAccounts.into());
+    }
+    let buyer_bump = [buyer_bump];
+    let buyer_seeds = [Seed::from(b"buy"), Seed::from(state.key()), Seed::from(&buyer_bump)];
+
+    // The swap delivers to the buyer's own BBLX account, which is emptied and closed below.
+    let (expected, _) = find_program_address(&[&buyer_address, token, mint.key()], &ATA_PROGRAM);
+    if passing.key() != &expected || !passing.is_owned_by(token) {
+        return Err(Fail::BadAccounts.into());
+    }
+    let had = token_amount(bought)?;
+    Transfer { from: payer, to: wsol, lamports: BUY_LAMPORTS }.invoke()?;
+    let sync = [AccountMeta::writable(wsol.key())];
+    slice_invoke(&Instruction { program_id: &TOKEN_PROGRAM, data: &[17], accounts: &sync }, &[wsol])?;
+    // Read after the sync: SOL anyone sent here earlier is counted, so it can not block the check below.
+    let wrapped = token_amount(wsol)?;
+
+    let mut metas: [core::mem::MaybeUninit<AccountMeta>; MAX_INNER] = [const { core::mem::MaybeUninit::uninit() }; MAX_INNER];
+    let mut infos: [&AccountInfo; MAX_INNER] = [buyer; MAX_INNER];
+    for i in 0..n {
+        // The payer only pays: the swap can not use its signature.
+        if inner[i].key() == payer.key() {
+            return Err(Fail::BadAccounts.into());
+        }
+        metas[i].write(AccountMeta::new(inner[i].key(), flags[i] & WRITABLE != 0, flags[i] & SIGNER != 0));
+        infos[i] = &inner[i];
+    }
+    // SAFETY: the first n entries were written just above.
+    let metas = unsafe { core::slice::from_raw_parts(metas.as_ptr() as *const AccountMeta, n) };
+    slice_invoke_signed(&Instruction { program_id: &JUPITER, data: swap, accounts: metas }, &infos[..n], &[Signer::from(&buyer_seeds)])?;
+
+    if wrapped.saturating_sub(token_amount(wsol)?) != BUY_LAMPORTS {
+        return Err(Fail::BoughtTooLittle.into());
+    }
+    // Move all of it to the vault (TransferChecked), and close the passing account.
+    let mut transfer = [12u8; 10];
+    transfer[1..9].copy_from_slice(&token_amount(passing)?.to_le_bytes());
+    transfer[9] = decimals;
+    let metas = [AccountMeta::writable(passing.key()), AccountMeta::readonly(mint.key()), AccountMeta::writable(bought.key()), AccountMeta::readonly_signer(buyer.key())];
+    slice_invoke_signed(&Instruction { program_id: token, data: &transfer, accounts: &metas }, &[passing, mint, bought, buyer], &[Signer::from(&buyer_seeds)])?;
+    // The caller may ask for more than the pool price allows, never for less:
+    // got >= 95% of tokens * 0.02 SOL / (sol + 0.02 SOL), multiplied out.
+    let got = token_amount(bought)?.saturating_sub(had);
+    let worth = (tokens as u128).saturating_mul((BUY_LAMPORTS * (100 - SLIPPAGE)) as u128);
+    if got < u64_at(data, 0) || (got as u128).saturating_mul(sol.saturating_add(BUY_LAMPORTS) as u128 * 100) < worth {
+        return Err(Fail::BoughtTooLittle.into());
+    }
+    let close = [AccountMeta::writable(passing.key()), AccountMeta::writable(payer.key()), AccountMeta::readonly_signer(buyer.key())];
+    slice_invoke_signed(&Instruction { program_id: token, data: &[9], accounts: &close }, &[passing, payer, buyer], &[Signer::from(&buyer_seeds)])?;
+    let close = [AccountMeta::writable(wsol.key()), AccountMeta::writable(payer.key()), AccountMeta::readonly_signer(buyer.key())];
+    slice_invoke_signed(&Instruction { program_id: &TOKEN_PROGRAM, data: &[9], accounts: &close }, &[wsol, payer, buyer], &[Signer::from(&buyer_seeds)])?;
+    // Whatever SOL the buyer still holds goes back to the payer.
+    let left = buyer.lamports();
+    if left > 0 {
+        Transfer { from: buyer, to: payer, lamports: left }.invoke_signed(&[Signer::from(&buyer_seeds)])?;
+    }
+
     let bump = [bump];
     let seeds = [Seed::from(b"done"), Seed::from(state.key()), Seed::from(&bump)];
     let short = Rent::get()?.minimum_balance(DONE_LEN).saturating_sub(done.lamports());
@@ -122,6 +228,30 @@ fn open(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
     }
     Allocate { account: done, space: DONE_LEN as u64 }.invoke_signed(&[Signer::from(&seeds)])?;
     Assign { account: done, owner: program_id }.invoke_signed(&[Signer::from(&seeds)])
+}
+
+/// The pool's BBLX reserve and the SOL it prices against. A Pump AMM pool account names its two reserve accounts at
+/// offsets 139 and 171, and adds "virtual" SOL (i128 at offset 245) to the real reserve when it prices a swap.
+fn pool_price(pool: &AccountInfo, base: &AccountInfo, quote: &AccountInfo) -> Result<(u64, u64), ProgramError> {
+    let data = pool.try_borrow_data()?;
+    if pool.key() != &BURN_POOL || data.len() < 261 || data[43..75] != BURN_MINT || data[75..107] != WSOL
+        || data[139..171] != base.key()[..] || data[171..203] != quote.key()[..] {
+        return Err(Fail::BadAccounts.into());
+    }
+    // The virtual amount must fit a u64 and be positive; otherwise the layout is not the one read here.
+    if u64_at(&data, 253) != 0 {
+        return Err(Fail::BadAccounts.into());
+    }
+    let sol = token_amount(quote)?.checked_add(u64_at(&data, 245)).ok_or(Fail::BadAccounts)?;
+    Ok((token_amount(base)?, sol))
+}
+
+fn token_amount(account: &AccountInfo) -> Result<u64, ProgramError> {
+    let data = account.try_borrow_data()?;
+    if data.len() < 72 {
+        return Err(Fail::BadAccounts.into());
+    }
+    Ok(u64_at(&data, 64))
 }
 
 fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {

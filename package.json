@@ -6,9 +6,10 @@
   "license": "Apache-2.0",
   "scripts": {
     "build:lean": "sh lean/build.sh",
-    "build:program": "GATE_LEAN_ID=${GATE_LEAN_ID:-$(node tests/lean-id.mjs)} GATE_GUARD_ID=${GATE_GUARD_ID:-$(node tests/lean-id.mjs guard)} GATE_BURN_MINT=${GATE_BURN_MINT:-$(node tests/lean-id.mjs burn)} cargo build-sbf --arch v3 --manifest-path program/Cargo.toml",
+    "build:program": "GATE_LEAN_ID=${GATE_LEAN_ID:-$(node tests/lean-id.mjs)} GATE_GUARD_ID=${GATE_GUARD_ID:-$(node tests/lean-id.mjs guard)} GATE_BURN_MINT=${GATE_BURN_MINT:-$(node tests/lean-id.mjs burn)} GATE_BURN_POOL=${GATE_BURN_POOL:-$(node tests/lean-id.mjs pool)} cargo build-sbf --arch v3 --manifest-path program/Cargo.toml",
     "test": "node --test tests/*.test.mjs",
-    "build:noop": "cargo build-sbf --arch v3 --manifest-path tests/noop/Cargo.toml"
+    "build:noop": "cargo build-sbf --arch v3 --manifest-path tests/noop/Cargo.toml",
+    "build:standin": "cargo build-sbf --arch v3 --manifest-path tests/jup-standin/Cargo.toml"
   },
   "engines": {
     "node": ">=20"

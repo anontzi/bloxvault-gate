@@ -4,6 +4,10 @@
 
 ML-DSA needs about 14 KB of working memory. It is not stored in the vault: `prepare`, `approve` and `close` take a scratch account of 14,584 bytes owned by the Lean program. Anyone can pass any such account, so the program zeroes it before each use and nothing left in it matters. One is enough for every vault; it is writable, so approvals that share it run one after another.
 
+## Opening buy
+
+`open` creates the `done` account that every order needs, and buys first. The payer's 0.02 SOL goes to a buyer address (`["buy", state]`) that holds nothing else, so the route the caller passes can not touch vault funds. The BBLX lands in the buyer's own account, is moved to the vault and that account is closed. The minimum is 95% of the constant-product price from the pool's two reserves plus its virtual SOL, read before the swap; pool fees (about 1.2% now) come out of that 5%. Anyone can open any vault, at their own cost. Someone who moves the pool price right before opening can lower the minimum, but still spends the 0.02 SOL at that price. The Pump AMM charges the buyer rent for a volume account, so the caller sends the buyer some SOL first and gets the rest back.
+
 ## Burn and close
 
 The executor burns 69 BBLX before the approved instruction; the burn is not proven in Lean. `close` is in the Lean program, with the theorem `close_needs_both`. It returns only the state rent: assets left under the authority become unreachable, and re-creating the state account with the same key would let old signed orders be replayed.

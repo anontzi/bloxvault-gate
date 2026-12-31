@@ -10,6 +10,7 @@ import {
 } from '@solana/kit'
 import * as gate from '../sdk/index.mjs'
 import { giveBurnToken, BURN, ONE } from './burn.mjs'
+import { prepareOpen, BOUGHT } from './open.mjs'
 import { LEAN_TEST_ID as lean, GUARD_TEST_ID as guard } from './lean-id.mjs'
 
 const file = p => new URL(p, import.meta.url).pathname
@@ -102,9 +103,33 @@ test('set up: create, init, prepare the key, open', async () => {
     const p = await send([gate.prepareIx({ lean, state, scratch })])
     assert.ok(p.ok, `step ${i}: ${p.err}\n${p.logs}`)
   }
-  const o = await send([gate.openIx({ executor, payer: relayer, state, done })])
+  const open = await prepareOpen(svm, { executor, state, authority })
+  const o = await send([gate.openIx({ executor, payer: relayer, state, done, ...open })])
   assert.ok(o.ok, o.err + o.logs)
+  assert.equal(held(open.burn.account), BOUGHT, 'the vault did not get the BBLX')
+  assert.equal(bal(open.buyer), 0n)
+  assert.equal(bal(open.wsol), 0n)
+  assert.equal(bal(open.passing), 0n, 'the passing account was not closed')
   burn = await giveBurnToken(svm, authority)
+})
+
+test('a vault does not open unless the buy delivers within 5% of the pool price', async () => {
+  const k = await generateKeyPairSigner(), s3 = k.address
+  svm.setAccount({ address: s3, data: new Uint8Array(gate.STATE_LEN), executable: false, lamports: lamports(SOL), programAddress: lean, space: BigInt(gate.STATE_LEN) })
+  assert.ok((await send([gate.initIx({ lean, state: k, vaultKey, network, mldsaPublicKey: mldsa.publicKey })], relayer)).ok)
+  const v = await gate.addresses(executor, s3)
+  const tryOpen = async (options, change = o => o) => {
+    const open = change(await prepareOpen(svm, { executor, state: s3, authority: v.authority }, options))
+    const r = await send([gate.openIx({ executor, payer: relayer, state: s3, done: v.done, ...open })])
+    assert.equal(bal(v.done), 0n)
+    return r.ok
+  }
+  assert.equal(await tryOpen({ out: 27_549n * ONE }, o => ({ ...o, minOut: 0n })), false, 'more than 5% under the pool price')
+  assert.equal(await tryOpen({ out: 28_000n * ONE }, o => ({ ...o, minOut: 28_001n * ONE })), false, 'under the minimum asked')
+  assert.equal(await tryOpen({}, o => ({ ...o, pool: { ...o.pool, base: otherToken } })), false, 'priced from another reserve')
+  assert.equal(await tryOpen({ spend: gate.BUY_LAMPORTS - 1n }), false, 'spent less than 0.02 SOL')
+  assert.equal(await tryOpen({ spend: 0n }), false, 'spent nothing')
+  assert.equal(await tryOpen({}, o => (o.swap.accounts[4] = { address: otherToken, writable: true }, o)), false, 'bought into another account')
 })
 
 test('nothing runs before an approval', () => refused(execute(tokenSend(1n)), 'no approval'))
@@ -275,7 +300,8 @@ test('every order burns 69 BBLX; the fee payer can be the vault key and close it
   assert.ok((await send([gate.initIx({ lean, state: k, vaultKey: relayer, network, mldsaPublicKey: mldsa.publicKey })])).ok)
   for (let i = 0; i < gate.PREPARE_STEPS; i++) assert.ok((await send([gate.prepareIx({ lean, state: s2, scratch })])).ok)
   const v = await gate.addresses(executor, s2)
-  assert.ok((await send([gate.openIx({ executor, payer: relayer, state: s2, done: v.done })])).ok)
+  const open = await prepareOpen(svm, { executor, state: s2, authority: v.authority })
+  assert.ok((await send([gate.openIx({ executor, payer: relayer, state: s2, done: v.done, ...open })])).ok)
   svm.airdrop(v.authority, lamports(SOL))
   const dest = (await generateKeyPairSigner()).address
   const d = new Uint8Array(12); const view = new DataView(d.buffer); view.setUint32(0, 2, true); view.setBigUint64(4, SOL / 100n, true)

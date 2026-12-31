@@ -12,6 +12,7 @@ import {
 } from '@solana/kit'
 import * as gate from '../sdk/index.mjs'
 import { giveBurnToken } from './burn.mjs'
+import { prepareOpen } from './open.mjs'
 import { LEAN_TEST_ID as lean } from './lean-id.mjs'
 
 const file = p => new URL(p, import.meta.url).pathname
@@ -42,7 +43,6 @@ test('real route shapes go through the vault', async () => {
   const scratch = (await generateKeyPairSigner()).address
   svm.setAccount({ address: scratch, data: new Uint8Array(gate.SCRATCH_LEN).fill(255), executable: false, lamports: lamports(1_000_000_000n), programAddress: lean, space: BigInt(gate.SCRATCH_LEN) })
   svm.addProgramFromFile(executor, file('../program/target/deploy/bloxvault_gate.so'))
-  svm.addProgramFromFile(JUPITER, file('./noop/target/deploy/noop.so'))
   svm.warpToSlot(10n)
   const [relayer, vaultKey, stateKey] = await Promise.all([1, 2, 3].map(() => generateKeyPairSigner()))
   const state = stateKey.address, network = gate.NETWORK.devnet, mldsa = gate.newKey(new Uint8Array(32).fill(7))
@@ -70,7 +70,9 @@ test('real route shapes go through the vault', async () => {
     { programAddress: gate.SYSTEM_PROGRAM, data: create, accounts: [relayer, stateKey].map(s => ({ address: s.address, role: AccountRole.WRITABLE_SIGNER, signer: s })) },
     gate.initIx({ lean, state: stateKey, vaultKey, network, mldsaPublicKey: mldsa.publicKey })])
   for (let i = 0; i < gate.PREPARE_STEPS; i++) await send([gate.prepareIx({ lean, state, scratch })])
-  await send([gate.openIx({ executor, payer: relayer, state, done })])
+  await send([gate.openIx({ executor, payer: relayer, state, done, ...await prepareOpen(svm, { executor, state, authority }) })])
+  // From here on a program that accepts anything sits at Jupiter's address: only the shape of each route is tested.
+  svm.addProgramFromFile(JUPITER, file('./noop/target/deploy/noop.so'))
 
   const burn = await giveBurnToken(svm, authority)
   const keys = { V: authority, ...KNOWN }
