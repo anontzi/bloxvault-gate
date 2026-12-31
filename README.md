@@ -175,7 +175,7 @@ npm run build:standin   # the stand-in for Jupiter in the opening buy
 npm test
 ```
 
-For a real deploy, build the executor with `GATE_LEAN_ID` and `GATE_GUARD_ID` set to the addresses of the two Lean programs, `GATE_BURN_MINT` to BBLX and `GATE_BURN_POOL` to its pool. Whoever can upgrade any of the three programs can take the funds or switch off a check, so a program nobody can change needs all three upgrade authorities revoked.
+For Solana mainnet, build with `--features mainnet`, which has the addresses built in. For any other deploy, build the executor with `GATE_LEAN_ID` and `GATE_GUARD_ID` set to the addresses of the two Lean programs, `GATE_BURN_MINT` to BBLX and `GATE_BURN_POOL` to its pool. Whoever can upgrade any of the three programs can take the funds or switch off a check, so a program nobody can change needs all three upgrade authorities revoked.
 
 ## ML-DSA multisig
 

@@ -69,10 +69,19 @@ no_allocator!();
 nostd_panic_handler!();
 
 /// The Lean program whose approvals are obeyed. Fixed when this program is built.
+#[cfg(feature = "mainnet")]
+pub const LEAN_PROGRAM: Pubkey = pinocchio_pubkey::from_str("TSzJMe5ayZsTfEDk43USkwuQXseC4NbrneZrkot8krH");
+#[cfg(not(feature = "mainnet"))]
 pub const LEAN_PROGRAM: Pubkey = pinocchio_pubkey::from_str(env!("GATE_LEAN_ID"));
 /// The Lean balance guard the floors are checked by. Fixed when this program is built.
+#[cfg(feature = "mainnet")]
+pub const GUARD_PROGRAM: Pubkey = pinocchio_pubkey::from_str("9SMFvPQ4fYW5f2iutEcHsFjXPguyzqPQALKn4JQk4foa");
+#[cfg(not(feature = "mainnet"))]
 pub const GUARD_PROGRAM: Pubkey = pinocchio_pubkey::from_str(env!("GATE_GUARD_ID"));
 /// The token every order burns. Fixed when this program is built.
+#[cfg(feature = "mainnet")]
+pub const BURN_MINT: Pubkey = pinocchio_pubkey::from_str("FTm1bfhjFwbecFL5EeFXb5hU6Rj6jnV72szmAMWFpump");
+#[cfg(not(feature = "mainnet"))]
 pub const BURN_MINT: Pubkey = pinocchio_pubkey::from_str(env!("GATE_BURN_MINT"));
 /// How many whole tokens each order burns.
 pub const BURN_TOKENS: u64 = 69;
@@ -81,6 +90,9 @@ pub const JUPITER: Pubkey = pinocchio_pubkey::pubkey!("JUP6LkbZbjS1jKKwapdHNy74z
 /// What opening a vault spends on BBLX.
 pub const BUY_LAMPORTS: u64 = 20_000_000;
 /// The BBLX / SOL pool (Pump AMM) whose reserves price the opening buy.
+#[cfg(feature = "mainnet")]
+pub const BURN_POOL: Pubkey = pinocchio_pubkey::from_str("Ek2LqUWXzBt3rLu7W8qZo5GBq8Piz2KKPv8qhrLesTKX");
+#[cfg(not(feature = "mainnet"))]
 pub const BURN_POOL: Pubkey = pinocchio_pubkey::from_str(env!("GATE_BURN_POOL"));
 /// The most, in percent, the opening buy may fall short of the pool price.
 pub const SLIPPAGE: u64 = 5;

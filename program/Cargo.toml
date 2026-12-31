@@ -8,6 +8,10 @@ license = "Apache-2.0"
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+# The addresses used on Solana mainnet, built in so anyone can rebuild the deployed program from this source.
+mainnet = []
+
 [dependencies]
 pinocchio = "0.9"
 pinocchio-system = "0.3"
