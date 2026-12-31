@@ -111,6 +111,10 @@ npm test
 
 For a real deploy, build the executor with `GATE_LEAN_ID` and `GATE_GUARD_ID` set to the addresses of the two Lean programs. Whoever can upgrade any of the three programs can take the funds or switch off a check, so a program nobody can change needs all three upgrade authorities revoked.
 
+## ML-DSA multisig
+
+[`multisig/`](multisig/) is a separate experiment: a 2-of-3 SOL multisig whose members are ML-DSA-44 keys, written in Lean. Local tests only, not deployed, not audited.
+
 ## Related
 
 - [bloxvault-bounty](https://github.com/anontzi/bloxvault-bounty): BloxVault v2, live on mainnet with an open 10 SOL bounty

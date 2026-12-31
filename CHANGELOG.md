@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `multisig/`: a 2-of-3 ML-DSA-44 SOL multisig on lean-svm, with tests and two proofs. Experiment, not deployed.
 - The vault state is 20,664 bytes (was 36,560). The ML-DSA workspace moved to a scratch account that one deployment shares and that is zeroed before every use; `prepare`, `approve` and `close` take it as their last account.
 - Every executed order burns 69 BBLX from the vault.
 - README: roadmap (mainnet deploy, then swaps, perps and the X Layer bridge; LP farming, lending and privacy later).
