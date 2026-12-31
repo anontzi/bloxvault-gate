@@ -1,0 +1,80 @@
+{
+  "kind": "rootNode",
+  "standard": "codama",
+  "version": "1.9.2",
+  "program": {
+    "kind": "programNode",
+    "name": "bloxVaultGuard",
+    "publicKey": "9SMFvPQ4fYW5f2iutEcHsFjXPguyzqPQALKn4JQk4foa",
+    "version": "0.1.0",
+    "docs": [
+      "Checks that an account of a BloxVault vault still holds at least the signed minimum after an order. Read only. Written in Lean."
+    ],
+    "instructions": [
+      {
+        "kind": "instructionNode",
+        "name": "check",
+        "docs": [
+          "Fails unless the account holds at least the floor. With an authority it is a token account of that authority."
+        ],
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "account",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "The SOL or token account checked."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "authority",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": true,
+            "docs": [
+              "Owner of the token account."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Authority"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "floor",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Minimum balance"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "sizeDiscriminatorNode",
+            "size": 8
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Check minimum balance",
+          "interpolatedIntent": "Check minimum balance"
+        }
+      }
+    ]
+  }
+}

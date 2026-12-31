@@ -1,6 +1,6 @@
-// Writes the explorer metadata of the BloxVault executor: a Codama IDL (program/idl.json) and a security.txt
-// (program/security.json). Both are published on chain with the Program Metadata program.
-import { writeFileSync } from 'node:fs'
+// Writes the explorer metadata of the three BloxVault programs: a Codama IDL and a security.txt for the executor
+// (program/idl.json, program/security.json) and for the two Lean programs (lean/metadata/). Both are published on chain with the Program Metadata program.
+import { writeFileSync, mkdirSync } from 'node:fs'
 
 const id = '9i9q7tvUqJ1gCASrXMGA9EGdweBS8AQpn6cwHYC2Fb4C'
 const repo = 'https://github.com/anontzi/bloxvault-gate'
@@ -68,3 +68,38 @@ const security = {
 
 writeFileSync(new URL('../program/idl.json', import.meta.url), JSON.stringify(idl, null, 2) + '\n')
 writeFileSync(new URL('../program/security.json', import.meta.url), JSON.stringify(security, null, 2) + '\n')
+
+// ---- the two Lean programs ----
+const sized = (name, size, docs, accounts, args, intent) => ({
+  kind: 'instructionNode', name, docs: [docs], optionalAccountStrategy: 'programId', accounts, arguments: args,
+  discriminators: [{ kind: 'sizeDiscriminatorNode', size }], display: { kind: 'instructionDisplayNode', intent, interpolatedIntent: intent },
+})
+const fixed = n => ({ kind: 'fixedSizeTypeNode', size: n, type: rest })
+const signature = arg('signature', fixed(2420), 'ML-DSA-44 signature')
+const vaultState = acct('state', true, false, 'Vault state', 'Holds the key, the order number and the approval.')
+const scratch = acct('scratch', true, false, 'Scratch', 'ML-DSA work space, zeroed before every use.')
+const vaultKey = acct('vaultKey', false, true, 'Vault key', 'The Ed25519 key of the vault.')
+const node = (name, publicKey, docs, instructions) => ({ kind: 'rootNode', standard: 'codama', version: '1.9.2', program: { kind: 'programNode', name, publicKey, version: '0.1.0', docs: [docs], instructions } })
+
+const gateAbout = 'Checks the vault key and an ML-DSA-44 (post-quantum) signature, and records the approval the BloxVault executor carries out. Written in Lean.'
+const guardAbout = 'Checks that an account of a BloxVault vault still holds at least the signed minimum after an order. Read only. Written in Lean.'
+const gate = node('bloxVaultGate', 'TSzJMe5ayZsTfEDk43USkwuQXseC4NbrneZrkot8krH', gateAbout, [
+  sized('init', 1320, 'Sets up a vault state with its ML-DSA-44 public key.', [acct('state', true, true, 'Vault state', 'The new state account.'), vaultKey],
+    [arg('network', num('u64'), 'Network'), arg('mldsaPublicKey', fixed(1312), 'ML-DSA-44 public key')], 'Set up vault'),
+  sized('prepare', 0, 'One step of preparing the public key for checking signatures.', [vaultState, scratch], [], 'Prepare vault key'),
+  sized('approve', 2468, 'Checks both signatures and records the approval of one instruction.', [vaultState, vaultKey, scratch],
+    [arg('expiry', num('u64'), 'Expires at slot'), arg('fee', num('u64'), 'Relayer fee (lamports)'), arg('actionHash', fixed(32), 'Hash of the approved instruction'), signature], 'Approve order'),
+  sized('close', 2428, 'Closes the vault state and returns its rent, with both signatures.', [vaultState, acct('vaultKey', true, true, 'Vault key', 'Gets the rent back.'), scratch],
+    [arg('expiry', num('u64'), 'Expires at slot'), signature], 'Close vault'),
+])
+const guard = node('bloxVaultGuard', '9SMFvPQ4fYW5f2iutEcHsFjXPguyzqPQALKn4JQk4foa', guardAbout, [
+  sized('check', 8, 'Fails unless the account holds at least the floor. With an authority it is a token account of that authority.',
+    [acct('account', false, false, 'Account', 'The SOL or token account checked.'), { ...acct('authority', false, false, 'Authority', 'Owner of the token account.'), isOptional: true }],
+    [arg('floor', num('u64'), 'Minimum balance')], 'Check minimum balance'),
+])
+
+mkdirSync(new URL('../lean/metadata/', import.meta.url), { recursive: true })
+for (const [file, name, description, root] of [['gate', 'BloxVault Gate', gateAbout, gate], ['guard', 'BloxVault Guard', guardAbout, guard]]) {
+  writeFileSync(new URL(`../lean/metadata/${file}-idl.json`, import.meta.url), JSON.stringify(root, null, 2) + '\n')
+  writeFileSync(new URL(`../lean/metadata/${file}-security.json`, import.meta.url), JSON.stringify({ ...security, name, description, source_code: `${repo}/tree/checkpoint-mode/lean` }, null, 2) + '\n')
+}

@@ -1,0 +1,359 @@
+{
+  "kind": "rootNode",
+  "standard": "codama",
+  "version": "1.9.2",
+  "program": {
+    "kind": "programNode",
+    "name": "bloxVaultGate",
+    "publicKey": "TSzJMe5ayZsTfEDk43USkwuQXseC4NbrneZrkot8krH",
+    "version": "0.1.0",
+    "docs": [
+      "Checks the vault key and an ML-DSA-44 (post-quantum) signature, and records the approval the BloxVault executor carries out. Written in Lean."
+    ],
+    "instructions": [
+      {
+        "kind": "instructionNode",
+        "name": "init",
+        "docs": [
+          "Sets up a vault state with its ML-DSA-44 public key."
+        ],
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "state",
+            "isWritable": true,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "The new state account."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault state"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vaultKey",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "The Ed25519 key of the vault."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault key"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "network",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Network"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "mldsaPublicKey",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 1312,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "ML-DSA-44 public key"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "sizeDiscriminatorNode",
+            "size": 1320
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Set up vault",
+          "interpolatedIntent": "Set up vault"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "prepare",
+        "docs": [
+          "One step of preparing the public key for checking signatures."
+        ],
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "state",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Holds the key, the order number and the approval."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault state"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "scratch",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "ML-DSA work space, zeroed before every use."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Scratch"
+            }
+          }
+        ],
+        "arguments": [],
+        "discriminators": [
+          {
+            "kind": "sizeDiscriminatorNode",
+            "size": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Prepare vault key",
+          "interpolatedIntent": "Prepare vault key"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "approve",
+        "docs": [
+          "Checks both signatures and records the approval of one instruction."
+        ],
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "state",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Holds the key, the order number and the approval."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault state"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vaultKey",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "The Ed25519 key of the vault."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault key"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "scratch",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "ML-DSA work space, zeroed before every use."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Scratch"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "expiry",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Expires at slot"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "fee",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Relayer fee (lamports)"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "actionHash",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 32,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Hash of the approved instruction"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "signature",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 2420,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "ML-DSA-44 signature"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "sizeDiscriminatorNode",
+            "size": 2468
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Approve order",
+          "interpolatedIntent": "Approve order"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "close",
+        "docs": [
+          "Closes the vault state and returns its rent, with both signatures."
+        ],
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "state",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Holds the key, the order number and the approval."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault state"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vaultKey",
+            "isWritable": true,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Gets the rent back."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault key"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "scratch",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "ML-DSA work space, zeroed before every use."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Scratch"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "expiry",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Expires at slot"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "signature",
+            "type": {
+              "kind": "fixedSizeTypeNode",
+              "size": 2420,
+              "type": {
+                "kind": "bytesTypeNode"
+              }
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "ML-DSA-44 signature"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "sizeDiscriminatorNode",
+            "size": 2428
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Close vault",
+          "interpolatedIntent": "Close vault"
+        }
+      }
+    ]
+  }
+}

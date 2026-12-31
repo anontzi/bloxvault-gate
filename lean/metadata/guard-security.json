@@ -1,0 +1,20 @@
+{
+  "name": "BloxVault Guard",
+  "logo": "https://brainblox.world/icon-512.png",
+  "description": "Checks that an account of a BloxVault vault still holds at least the signed minimum after an order. Read only. Written in Lean.",
+  "notification": "Not audited. The programs are upgradeable. Keep only what you can afford to lose in a vault.",
+  "sdk": "https://github.com/anontzi/bloxvault-gate/tree/checkpoint-mode/sdk",
+  "project_url": "https://brainblox.world/",
+  "contacts": [
+    "link:https://github.com/anontzi/bloxvault-gate/issues",
+    "twitter:@brainbloxsol"
+  ],
+  "policy": "https://github.com/anontzi/bloxvault-gate/issues",
+  "preferred_languages": [
+    "en"
+  ],
+  "source_code": "https://github.com/anontzi/bloxvault-gate/tree/checkpoint-mode/lean",
+  "auditors": [
+    "None"
+  ]
+}
