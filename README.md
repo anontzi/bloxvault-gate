@@ -175,7 +175,13 @@ npm run build:standin   # the stand-in for Jupiter in the opening buy
 npm test
 ```
 
-For Solana mainnet, build with `--features mainnet`, which has the addresses built in. For any other deploy, build the executor with `GATE_LEAN_ID` and `GATE_GUARD_ID` set to the addresses of the two Lean programs, `GATE_BURN_MINT` to BBLX and `GATE_BURN_POOL` to its pool. Whoever can upgrade any of the three programs can take the funds or switch off a check, so a program nobody can change needs all three upgrade authorities revoked.
+For Solana mainnet, build with `--features mainnet`, which has the addresses built in. The executor on mainnet is a [verified build](https://verify.osec.io/status/9i9q7tvUqJ1gCASrXMGA9EGdweBS8AQpn6cwHYC2Fb4C) of commit `86a5b85` (the two Lean programs are not covered):
+
+```
+solana-verify verify-from-repo -um --program-id 9i9q7tvUqJ1gCASrXMGA9EGdweBS8AQpn6cwHYC2Fb4C https://github.com/anontzi/bloxvault-gate --commit-hash 86a5b85f74a4ad1803a59eaedc7f4cddbeaad30c --library-name bloxvault_gate --mount-path program --base-image solanafoundation/solana-verifiable-build:4.4.2 --arch v3 -- --features mainnet
+```
+
+A verified build means the program matches the source. It is not an audit. For any other deploy, build the executor with `GATE_LEAN_ID` and `GATE_GUARD_ID` set to the addresses of the two Lean programs, `GATE_BURN_MINT` to BBLX and `GATE_BURN_POOL` to its pool. Whoever can upgrade any of the three programs can take the funds or switch off a check, so a program nobody can change needs all three upgrade authorities revoked.
 
 ## ML-DSA multisig
 
