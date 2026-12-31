@@ -95,7 +95,14 @@ The two route shapes are Jupiter's answers with `maxAccounts=20`, run against a 
 
 ### Percolator perps
 
-The vault traded on [Percolator](https://github.com/aeyakovenko/percolator-lean)'s own program, unchanged: open an account, deposit USDC, go long 0.1 coin, close and withdraw, each as an approved instruction with the vault as the trader. Deposit and withdraw carried floors. The test creates its own market, price feed and counterparty, so a live market has not been tried. It is skipped unless `tests/percolator/percolator.so` is there (built from commit `a6c7e9d`).
+The vault traded on [Percolator](https://github.com/aeyakovenko/percolator-lean)'s own program, unchanged: open an account, deposit USDC, go long 0.1 coin, close and withdraw, each as an approved instruction with the vault as the trader. Deposit and withdraw carried floors. The test creates its own market, price feed and counterparty, so a live market has not been tried. It is skipped unless `tests/percolator/percolator.so` is there. It passed (5 of 5) on a build of commit `a6c7e9d`, and again on 31 December 2026 on the round 17 core program dumped from mainnet ([`5wKJyhyfQg7gWXkk6s8pMCCLBAFwzXJgsDNozaDDsGcp`](https://solscan.io/account/5wKJyhyfQg7gWXkk6s8pMCCLBAFwzXJgsDNozaDDsGcp), 265912 bytes, sha256 `02ac408ab31285572d2da7a64c628ac7b5432a99470f1c15376c1e3853fc26bf`, the hash percolator-lean `54c7ebe` pins for its certified build). To run it on that program:
+
+```sh
+solana program dump 5wKJyhyfQg7gWXkk6s8pMCCLBAFwzXJgsDNozaDDsGcp tests/percolator/percolator.so -u mainnet-beta
+node --test tests/percolator.test.mjs
+```
+
+Both runs are local, in LiteSVM.
 
 ### Jupiter swaps on a copy of mainnet
 
