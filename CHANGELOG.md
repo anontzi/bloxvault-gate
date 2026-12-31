@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- First perps round trip on mainnet: a vault opened and closed a $12 SOL short on Jupiter Perps with ML-DSA signed requests, and about $10.48 of the $10.50 came back.
+- README: the Percolator link now points to `percolator-lean`, which the test uses.
 - First swap from a vault on mainnet: 0.005 SOL to USDC through Jupiter, one ML-DSA signed order, 69 BBLX burned.
 - Opening a vault now buys its BBLX: 0.02 SOL through Jupiter, with 5% slippage checked on chain against the BBLX pool. The mainnet executor is upgraded to it.
 - Ran the 0.1 SOL vault setup on mainnet: rent, a 0.02 SOL BBLX buy into the vault, then one order with its burn.

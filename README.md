@@ -2,7 +2,7 @@
 
 A self-custody gate to Solana DeFi, owned by you. Every action needs two keys that stay on your device, one of them post-quantum (ML-DSA-44).
 
-**Status: experiment. The three programs are deployed on Solana mainnet (31 December 2026), not audited. Two test vaults have each run one order on mainnet. Do not send funds you can not afford to lose.**
+**Status: experiment. The three programs are deployed on Solana mainnet (31 December 2026), not audited. Test vaults have run orders, a swap and one perps round trip on mainnet. Do not send funds you can not afford to lose.**
 
 | Program | Mainnet address |
 |---|---|
@@ -18,6 +18,8 @@ All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5
 
 **Enforced buy and first swap** (31 December 2026): after the executor upgrade, a third test vault [bought its BBLX while opening](https://solscan.io/tx/2kYGzJkU5HhhnS9HTBaoUBhHbujgxjju4FRrFwWQ2qW11ywxnPBirwhQFGraYwwq5jfR6JszeWTvnV41USwoU8eH), with the program checking the price. It then [swapped 0.005 SOL from the vault to 0.306 USDC](https://solscan.io/tx/5kibLPNJ1JomkyBKtPLkPJBiwxBYsHcpYNm9Gca8KuvexmNxg4ThT9rFgoGv6SAJYUgRd4Q97MP8mWiWXs5cvXBN) through Jupiter with one ML-DSA signed order: signed floors checked, 69 BBLX burned.
 
+**First perps round trip** (31 December 2026): the same vault shorted SOL on Jupiter Perps, size $12 on $10.50 of USDC. It [asked to open](https://solscan.io/tx/cZVgQ9qtvUy5z92zB9CCSf6YtVg9mGLWdJDcuDNXjya21PZ2cpc3v6jqdNnhCHP5wqeLHNgS4BRdDTYarvX4qJu), Jupiter's keeper [filled it](https://solscan.io/tx/PTRjTnRQptGMnSUBvmoc3XrVr9RdJkpsuab7VWsrwZT1MBpnpEGP29vUSu21NXmtDYArJMK2TCbxhzTJU2asrVD) at $61.46, the vault [asked to close](https://solscan.io/tx/avAf8i52FaVSSEfyM3ah3WeS2aVZKypNWHynswFyzZWa88En2uUuR3DRgNL7Py5vccnNPPY9VxQKfw3YsFJwjym) and the keeper [closed it](https://solscan.io/tx/5JFYCsYpjes6yAKgqUMhcg5P6AprhTGa5b3a2e3CZuWQBafzCb6NHZCXwWyNKe6FNDQAMp17KYdmhcbxRsRQfv45), about a minute after the open. About $10.48 came back to the vault. Both requests were ML-DSA signed and burned 69 BBLX each. No program change was needed. Jupiter's keeper and price feed are Jupiter's own, and liquidation needs no signature.
+
 ## BBLX is at the core
 
 - **Every new vault buys BBLX.** A vault runs no order until it is opened, and opening it swaps 0.02 SOL into BBLX through Jupiter, delivered to the vault.
@@ -30,12 +32,12 @@ The price check reads the Pump AMM pool account. If that layout changes, new vau
 
 ## Roadmap
 
-Apart from the program deploy and the test orders, none of this is live yet.
+This is what has run on mainnet with test vaults and what has not. There is no app for any of it yet.
 
 **First**
 1. Mainnet deploy (done: programs deployed, test orders run)
 2. Swaps (first one run on mainnet with a test vault)
-3. Perps
+3. Perps (one short opened and closed on Jupiter Perps on mainnet; Percolator tested locally, own market later)
 4. Bridge from X Layer into the vault, starting with USDC
 
 **Later**
@@ -91,7 +93,7 @@ The two route shapes are Jupiter's answers with `maxAccounts=20`, run against a 
 
 ### Percolator perps
 
-The vault traded on [Percolator](https://github.com/aeyakovenko/percolator-prog)'s own program, unchanged: open an account, deposit USDC, go long 0.1 coin, close and withdraw, each as an approved instruction with the vault as the trader. Deposit and withdraw carried floors. The test creates its own market, price feed and counterparty, so a live market has not been tried. It is skipped unless `tests/percolator/percolator.so` is there (built from commit `a6c7e9d`).
+The vault traded on [Percolator](https://github.com/aeyakovenko/percolator-lean)'s own program, unchanged: open an account, deposit USDC, go long 0.1 coin, close and withdraw, each as an approved instruction with the vault as the trader. Deposit and withdraw carried floors. The test creates its own market, price feed and counterparty, so a live market has not been tried. It is skipped unless `tests/percolator/percolator.so` is there (built from commit `a6c7e9d`).
 
 ### Jupiter swaps on a copy of mainnet
 
@@ -112,7 +114,7 @@ Routes through BisonFi and ZeroFi failed in the copy, and failed the same way fr
 
 Native SOL: the executor wraps it before the swap and unwraps it after, in the same transaction and as part of the signed action. SOL to USDC, USDC to SOL and SOL to BONK ran this way on a mainnet copy, and the unit tests cover a changed wrap amount, a skipped unwrap and a wrong wrapped-SOL account.
 
-Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), or a perps trade on a live network. On mainnet one swap (SOL to USDC) has run; the other pairs above ran on the copy only.
+Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), a long or a liquidation on Jupiter Perps, a request the keeper turns down, or Percolator on a live network. On mainnet one swap pair (SOL to USDC) has run; the other pairs above ran on the copy only.
 
 ## Build and test
 

@@ -45,6 +45,12 @@ An approval carries one instruction. A token to token swap is one approval: whoe
 
 The executor lists at most 48 accounts. Jupiter routes asked with `maxAccounts=20` listed 26 to 28.
 
+## Perps
+
+Jupiter Perps comes first because its markets and liquidity already exist. A trade is two transactions: the vault signs a request, and Jupiter's keeper executes it later. The request is an ordinary approved instruction with the vault address as the owner, so the programs did not change. A floor covers only what leaves the vault with the request. What happens to the position afterwards, price moves, fees and liquidation, is up to Jupiter Perps and needs no signature from the vault.
+
+Percolator stays in local tests for now. A market of our own needs a price source, people who put up the other side and a crank that keeps running.
+
 ## Privacy (planned, not built)
 
 [Solana Privacy Rings](https://www.helius.dev/docs/privacy.md) by Helius, live on mainnet since 10 November 2026.
