@@ -115,6 +115,10 @@ For a real deploy, build the executor with `GATE_LEAN_ID` and `GATE_GUARD_ID` se
 
 [`multisig/`](multisig/) is a separate experiment: a 2-of-3 SOL multisig whose members are ML-DSA-44 keys, written in Lean. Local tests only, not deployed, not audited.
 
+## Upstream fixes
+
+[`upstream/lsj-replay-key/`](upstream/lsj-replay-key/): a patch and test for `lean-svm-jit`, so its replay check follows the message hash and not the signature.
+
 ## Related
 
 - [bloxvault-bounty](https://github.com/anontzi/bloxvault-bounty): BloxVault v2, live on mainnet with an open 10 SOL bounty

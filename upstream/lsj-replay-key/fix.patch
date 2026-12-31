@@ -1,0 +1,119 @@
+diff --git a/crates/lean-svm-jit/Cargo.toml b/crates/lean-svm-jit/Cargo.toml
+index 2f9430a..742386f 100644
+--- a/crates/lean-svm-jit/Cargo.toml
++++ b/crates/lean-svm-jit/Cargo.toml
+@@ -29,6 +29,8 @@ solana-signer = { version = "3", optional = true }
+ solana-transaction = { version = "4", optional = true }
+ 
+ [dev-dependencies]
++ed25519-dalek = { version = "2.2", features = ["hazmat"] }
++sha2 = "0.10"
+ litesvm = "0.18.2"
+ solana-keypair = "3"
+ agave-feature-set = "4.3"
+diff --git a/crates/lean-svm-jit/src/runtime.rs b/crates/lean-svm-jit/src/runtime.rs
+index 28782a1..b08f7b3 100644
+--- a/crates/lean-svm-jit/src/runtime.rs
++++ b/crates/lean-svm-jit/src/runtime.rs
+@@ -1215,7 +1215,7 @@ pub mod compat {
+         /// Set by `with_compute_budget`; replaces every transaction's own limit, as in `litesvm`.
+         compute_unit_override: Option<u64>,
+         /// Signatures of the last transactions that executed, oldest first.
+-        history: std::collections::VecDeque<[u8; 64]>,
++        history: std::collections::VecDeque<[u8; 32]>,
+     }
+ 
+     impl Default for LiteSVM {
+@@ -1388,8 +1388,9 @@ pub mod compat {
+             };
+             let msg = &tx.message;
+             let budget = transaction::compute_budget(&tx).map_err(rejected)?;
+-            let signature = <[u8; 64]>::from(tx.signatures[0]);
+-            if self.sigverify && self.history.contains(&signature) {
++            // Keyed on the message, as in Agave: another signature does not make it new.
++            let message_id = crate::crypto::Sha256::hash_slices(&[&msg.serialize()]);
++            if self.sigverify && self.history.contains(&message_id) {
+                 return Err(rejected(ExecError::AlreadyProcessed));
+             }
+             let fee = transaction::fee(&tx, &budget);
+@@ -1495,7 +1496,7 @@ pub mod compat {
+                 if self.history.len() == transaction::HISTORY_CAPACITY {
+                     self.history.pop_front();
+                 }
+-                self.history.push_back(signature);
++                self.history.push_back(message_id);
+             }
+ 
+             for (index, ci) in compiled_ixs.iter().enumerate() {
+diff --git a/crates/lean-svm-jit/tests/replay_key.rs b/crates/lean-svm-jit/tests/replay_key.rs
+new file mode 100644
+index 0000000..be3495e
+--- /dev/null
++++ b/crates/lean-svm-jit/tests/replay_key.rs
+@@ -0,0 +1,66 @@
++//! Same message, two different valid signatures. Run against this engine and litesvm.
++
++use ed25519_dalek::hazmat::{raw_sign, ExpandedSecretKey};
++use ed25519_dalek::{SecretKey, SigningKey};
++use sha2::Sha512;
++use solana_address::Address;
++use solana_instruction::{account_meta::AccountMeta, Instruction};
++use solana_keypair::Keypair;
++use solana_message::{Message, VersionedMessage};
++use solana_signer::Signer;
++use solana_transaction::versioned::VersionedTransaction;
++
++const SYSTEM: Address = Address::from_str_const("11111111111111111111111111111111");
++
++macro_rules! run {
++    ($svm:expr, $name:literal) => {{
++        let mut svm = $svm;
++        let payer = Keypair::new_from_array([3; 32]);
++        let to = Address::new_from_array([9; 32]);
++        svm.airdrop(&payer.pubkey(), 10_000_000_000).unwrap();
++        let data = [&2u32.to_le_bytes()[..], &1_000_000_000u64.to_le_bytes()].concat();
++        let ix = Instruction {
++            program_id: SYSTEM,
++            accounts: vec![AccountMeta::new(payer.pubkey(), true), AccountMeta::new(to, false)],
++            data,
++        };
++        let message = VersionedMessage::Legacy(Message::new_with_blockhash(
++            &[ix],
++            Some(&payer.pubkey()),
++            &svm.latest_blockhash(),
++        ));
++        let bytes = message.serialize();
++
++        // Sign twice. The second signature only uses a different nonce prefix.
++        let secret: SecretKey = [3; 32];
++        let public = SigningKey::from_bytes(&secret).verifying_key();
++        let first = raw_sign::<Sha512>(&ExpandedSecretKey::from(&secret), &bytes, &public);
++        let mut other = ExpandedSecretKey::from(&secret);
++        other.hash_prefix = [1; 32];
++        let second = raw_sign::<Sha512>(&other, &bytes, &public);
++        assert_ne!(first.to_bytes(), second.to_bytes());
++
++        for (label, sig) in [("first signature", first), ("second signature", second)] {
++            let tx = VersionedTransaction {
++                signatures: vec![sig.to_bytes().into()],
++                message: message.clone(),
++            };
++            let result = svm.send_transaction(tx);
++            println!(
++                "{}: {label}: {} (recipient {:?})",
++                $name,
++                match &result {
++                    Ok(_) => "Ok".to_string(),
++                    Err(e) => format!("{:?}", e.err),
++                },
++                svm.get_account(&to).map(|a| a.lamports)
++            );
++        }
++    }};
++}
++
++#[test]
++fn replay_key() {
++    run!(lean_svm_jit::LiteSVM::new(), "lean-svm-jit");
++    run!(litesvm::LiteSVM::new(), "litesvm 0.18.2");
++}
