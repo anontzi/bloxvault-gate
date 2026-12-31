@@ -2,7 +2,7 @@
 
 A self-custody gate to Solana DeFi, owned by you. Every action needs two keys that stay on your device, one of them post-quantum (ML-DSA-44).
 
-**Status: experiment. The three programs are deployed on Solana mainnet (31 December 2026), not audited. One test vault has run one order on mainnet. Do not send funds you can not afford to lose.**
+**Status: experiment. The three programs are deployed on Solana mainnet (31 December 2026), not audited. Two test vaults have each run one order on mainnet. Do not send funds you can not afford to lose.**
 
 | Program | Mainnet address |
 |---|---|
@@ -14,6 +14,8 @@ All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5
 
 **First mainnet order** (31 December 2026): [approve and execute in one transaction](https://solscan.io/tx/5oHQLYVMDHJBv1yZakSry2fwhZUCPCdNZ2fSPwNtJatCNw28z2hd1snWQ1rULfJ9yi9U13UR7bPQcXdDiL2jykpK). ML-DSA-44 verified on chain, 0.001 SOL sent from the vault with a balance floor checked by the guard, 69 BBLX burned (vault balance 100 to 31). About 490,000 compute units, 30,000 lamports in fees.
 
+**Vault for 0.1 SOL** (31 December 2026): a second test vault paid its rent, bought BBLX with 0.02 SOL through Jupiter straight into the vault, kept the rest as SOL, then ran [one order](https://solscan.io/tx/3NdrwuxrRPx9vZ4YYYP6Wm4VHMDt8JEVjNWH4xegzsu7znwgt8JM1yVbYbQ2ZePs9RnQsdRKJYASu5Jxov7QL6Nf) that burned 69 of it. The buy was done by a test script from the funding wallet, not by the vault programs.
+
 ## BBLX is at the core
 
 - **Every new vault buys BBLX.** When a vault is created, the app spends 0.02 SOL on BBLX and puts it into the vault.
@@ -23,10 +25,10 @@ The burn is enforced on chain by the executor program. The purchase is done by t
 
 ## Roadmap
 
-Apart from the program deploy and one test order, none of this is live yet.
+Apart from the program deploy and the test orders, none of this is live yet.
 
 **First**
-1. Mainnet deploy (done: programs deployed, first test order run)
+1. Mainnet deploy (done: programs deployed, test orders run)
 2. Swaps (tested on a copy of mainnet)
 3. Perps
 4. Bridge from X Layer into the vault, starting with USDC

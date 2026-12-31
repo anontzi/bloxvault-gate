@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ran the 0.1 SOL vault setup on mainnet: rent, a 0.02 SOL BBLX buy into the vault, then one order with its burn.
 - First mainnet order from a test vault: ML-DSA verified on chain, balance floor checked, 69 BBLX burned.
 - Deployed the gate, executor and balance guard to Solana mainnet (upgradeable, not audited, no live vault yet). Addresses are in the README.
 - `upstream/lsj-replay-key/`: a replay check patch and test for `lean-svm-jit`.
