@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- First mainnet order from a test vault: ML-DSA verified on chain, balance floor checked, 69 BBLX burned.
 - Deployed the gate, executor and balance guard to Solana mainnet (upgradeable, not audited, no live vault yet). Addresses are in the README.
 - `upstream/lsj-replay-key/`: a replay check patch and test for `lean-svm-jit`.
 - `multisig/`: a 2-of-3 ML-DSA-44 SOL multisig on lean-svm, with tests and two proofs. Experiment, not deployed.

@@ -2,7 +2,7 @@
 
 A self-custody gate to Solana DeFi, owned by you. Every action needs two keys that stay on your device, one of them post-quantum (ML-DSA-44).
 
-**Status: experiment. The three programs are deployed on Solana mainnet (31 December 2026), not audited. No vault has been run on mainnet yet. Do not send funds you can not afford to lose.**
+**Status: experiment. The three programs are deployed on Solana mainnet (31 December 2026), not audited. One test vault has run one order on mainnet. Do not send funds you can not afford to lose.**
 
 | Program | Mainnet address |
 |---|---|
@@ -11,6 +11,8 @@ A self-custody gate to Solana DeFi, owned by you. Every action needs two keys th
 | Balance guard (Lean) | `9SMFvPQ4fYW5f2iutEcHsFjXPguyzqPQALKn4JQk4foa` |
 
 All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5`, so whoever holds that key can change them. The executor burns BBLX mint `FTm1bfhjFwbecFL5EeFXb5hU6Rj6jnV72szmAMWFpump`. The tests passed (24 of 24) with these exact builds in LiteSVM.
+
+**First mainnet order** (31 December 2026): [approve and execute in one transaction](https://solscan.io/tx/5oHQLYVMDHJBv1yZakSry2fwhZUCPCdNZ2fSPwNtJatCNw28z2hd1snWQ1rULfJ9yi9U13UR7bPQcXdDiL2jykpK). ML-DSA-44 verified on chain, 0.001 SOL sent from the vault with a balance floor checked by the guard, 69 BBLX burned (vault balance 100 to 31). About 490,000 compute units, 30,000 lamports in fees.
 
 ## BBLX is at the core
 
@@ -21,10 +23,10 @@ The burn is enforced on chain by the executor program. The purchase is done by t
 
 ## Roadmap
 
-Apart from the program deploy, none of this is live yet.
+Apart from the program deploy and one test order, none of this is live yet.
 
 **First**
-1. Mainnet deploy (programs deployed; first live vault next)
+1. Mainnet deploy (done: programs deployed, first test order run)
 2. Swaps (tested on a copy of mainnet)
 3. Perps
 4. Bridge from X Layer into the vault, starting with USDC
@@ -103,7 +105,7 @@ Routes through BisonFi and ZeroFi failed in the copy, and failed the same way fr
 
 Native SOL: the executor wraps it before the swap and unwraps it after, in the same transaction and as part of the signed action. SOL to USDC, USDC to SOL and SOL to BONK ran this way on a mainnet copy, and the unit tests cover a changed wrap amount, a skipped unwrap and a wrong wrapped-SOL account.
 
-Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), or any transaction on a live network.
+Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), or a swap or trade on a live network.
 
 ## Build and test
 
