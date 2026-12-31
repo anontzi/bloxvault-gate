@@ -2,7 +2,15 @@
 
 A self-custody gate to Solana DeFi, owned by you. Every action needs two keys that stay on your device, one of them post-quantum (ML-DSA-44).
 
-**Status: experiment, tested locally only. Not deployed, not audited. Do not send funds anywhere for this.**
+**Status: experiment. The three programs are deployed on Solana mainnet (31 December 2026), not audited. No vault has been run on mainnet yet. Do not send funds you can not afford to lose.**
+
+| Program | Mainnet address |
+|---|---|
+| Gate (Lean, checks the signature) | `TSzJMe5ayZsTfEDk43USkwuQXseC4NbrneZrkot8krH` |
+| Executor (Rust, holds the funds) | `9i9q7tvUqJ1gCASrXMGA9EGdweBS8AQpn6cwHYC2Fb4C` |
+| Balance guard (Lean) | `9SMFvPQ4fYW5f2iutEcHsFjXPguyzqPQALKn4JQk4foa` |
+
+All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5`, so whoever holds that key can change them. The executor burns BBLX mint `FTm1bfhjFwbecFL5EeFXb5hU6Rj6jnV72szmAMWFpump`. The tests passed (24 of 24) with these exact builds in LiteSVM.
 
 ## BBLX is at the core
 
@@ -13,10 +21,10 @@ The burn is enforced on chain by the executor program. The purchase is done by t
 
 ## Roadmap
 
-None of this is live yet.
+Apart from the program deploy, none of this is live yet.
 
 **First**
-1. Mainnet deploy
+1. Mainnet deploy (programs deployed; first live vault next)
 2. Swaps (tested on a copy of mainnet)
 3. Perps
 4. Bridge from X Layer into the vault, starting with USDC

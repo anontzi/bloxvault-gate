@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Deployed the gate, executor and balance guard to Solana mainnet (upgradeable, not audited, no live vault yet). Addresses are in the README.
 - `upstream/lsj-replay-key/`: a replay check patch and test for `lean-svm-jit`.
 - `multisig/`: a 2-of-3 ML-DSA-44 SOL multisig on lean-svm, with tests and two proofs. Experiment, not deployed.
 - The vault state is 20,664 bytes (was 36,560). The ML-DSA workspace moved to a scratch account that one deployment shares and that is zeroed before every use; `prepare`, `approve` and `close` take it as their last account.

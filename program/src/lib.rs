@@ -1,4 +1,4 @@
-//! BloxVault Gate, the executing half (experiment: not audited, not deployed).
+//! BloxVault Gate, the executing half (experiment: not audited).
 //!
 //! The Lean program (`lean/Gate.lean`) checks the vault key and the ML-DSA-44 signature and records an approval in
 //! a state account it owns. This program holds the funds and carries out exactly the approved instruction, once,
