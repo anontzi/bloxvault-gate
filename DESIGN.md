@@ -39,7 +39,7 @@ The relayer supplies the instruction. The executor checks it against the approve
 
 Small actions fit approve and execute in one transaction. Larger ones use two.
 
-## Checkpoint mode (not deployed)
+## Checkpoint mode (on mainnet, not audited)
 
 The setting is an ordinary signed order whose target is the executor itself, with one data byte (1 on, 0 off), so the Lean program is unchanged and turning it off goes through the same wait. It lives in a 64 byte account `["pq", state]`: on, and the queued approval number, slot, time and action hash.
 

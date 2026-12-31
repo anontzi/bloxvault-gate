@@ -47,11 +47,11 @@ This is what has run on mainnet with test vaults and what has not. There is no a
 - Lending
 - Privacy
 
-## Checkpoint mode (not deployed)
+## Checkpoint mode (on mainnet, not audited)
 
 Opt-in per vault, off by default. When it is on, an approved order that moves funds out (a send, a bridge, or anything the program does not recognise) also waits until Blueshift's [Afterglow](https://github.com/blueshift-gg/afterglow) has finalized a post-quantum checkpoint newer than the moment the order was queued, or until 24 hours have passed. Two kinds of order do not wait: a Jupiter swap that must leave the vault with more of what it buys, and a Jupiter Perps request made and paid by the vault. Turning the mode off waits like a send. A new order replaces the one that is waiting.
 
-Afterglow is experimental, unaudited and upgradeable, and on 1 January 2027 it had not finalized a checkpoint on mainnet. Until it does, every waiting order takes the full 24 hours. It only adds a wait: every order still needs the ML-DSA-44 approval. It does not protect a stolen key, and the swap rule trusts the minimum the signer chose. This code is tested in LiteSVM with a made-up checkpoint account, is not proven, not audited, and not on any network.
+Afterglow is experimental, unaudited and upgradeable, and on 1 January 2027 it had not finalized a checkpoint on mainnet. Until it does, every waiting order takes the full 24 hours. It only adds a wait: every order still needs the ML-DSA-44 approval. It does not protect a stolen key, and the swap rule trusts the minimum the signer chose. The executor on Solana mainnet was upgraded with this code on 1 January 2027. A test vault then ran [one send](https://solscan.io/tx/2ZXu4Aefx3KHGjVyK9gZxuRmzGSqYuYgM78WcK4e1wzeEsemrcavzJB5Jc1BPiD2KM4HrjASZko9e58apUZjWPGX), which shows in the history of Afterglow's [`Latest`](https://solscan.io/account/4CMuo1Av846ucgabiWVtL7Kyub6SGjhfXNz1RoZyfXMk) account because every order now reads it. Checkpoint mode itself has only been tested in LiteSVM with a made-up checkpoint account. It has not been turned on on mainnet, and it is not proven or audited. Clients need the new SDK: `execute` takes two more accounts.
 
 ## Burn
 
