@@ -126,7 +126,7 @@ export const checkpointModeAction = (executor, on) => ({ program: executor, acco
 
 /** The most an order that skips the checkpoint wait can pay the relayer (the program's `INSTANT_FEE`). */
 export const INSTANT_FEE = 20_000_000n
-export const PQ_LEN = 32
+export const PQ_LEN = 64
 export const FALLBACK_SECONDS = 24 * 60 * 60
 
 /** The checkpoint mode account: whether the mode is on, and which approval was queued when. Null reads as off. */

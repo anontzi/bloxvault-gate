@@ -41,7 +41,7 @@ Small actions fit approve and execute in one transaction. Larger ones use two.
 
 ## Checkpoint mode (not deployed)
 
-The setting is an ordinary signed order whose target is the executor itself, with one data byte (1 on, 0 off), so the Lean program is unchanged and turning it off goes through the same wait. It lives in a 32 byte account `["pq", state]`: on, the queued approval number, slot and time.
+The setting is an ordinary signed order whose target is the executor itself, with one data byte (1 on, 0 off), so the Lean program is unchanged and turning it off goes through the same wait. It lives in a 64 byte account `["pq", state]`: on, and the queued approval number, slot, time and action hash.
 
 `queue` (tag 2) is sent in the same transaction as the approval and notes when the order was first seen; calling it again changes nothing. `execute` then requires Afterglow's `Latest` slot to be later than the queued slot, or 24 hours of clock time. The `Latest` address, its owner and its discriminator are checked. A waiting order is signed to stay good for 864,000 slots, so it outlives the fallback.
 

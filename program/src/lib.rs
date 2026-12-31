@@ -101,8 +101,9 @@ pub const INSTANT_FEE: u64 = 20_000_000;
 pub const JUPITER_PERPS: Pubkey = pinocchio_pubkey::pubkey!("PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu");
 const PERPS_OPEN: [u8; 8] = *include_bytes!("perps_open.bin");
 const PERPS_CLOSE: [u8; 8] = *include_bytes!("perps_close.bin");
-/// The checkpoint mode account: on u8 (padded to 8) | queued approval number u64 | queued slot u64 | queued time i64.
-const PQ_LEN: usize = 32;
+/// The checkpoint mode account: on u8 (padded to 8) | queued approval number u64 | queued slot u64 | queued time i64 |
+/// queued action hash. The hash is kept too, because a vault closed and made again starts its numbers over.
+const PQ_LEN: usize = 64;
 /// The most floors one action can carry.
 pub const MAX_FLOORS: usize = 4;
 const SIGNER: u8 = 1;
@@ -250,7 +251,9 @@ fn queue(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
         return Err(Fail::Expired.into());
     }
     let mut data = pq.try_borrow_mut_data()?;
-    if u64_at(&data, 8) != number {
+    let action = &record[ACTION..ACTION + 32];
+    if u64_at(&data, 8) != number || data[32..64] != *action {
+        data[32..64].copy_from_slice(action);
         data[8..16].copy_from_slice(&number.to_le_bytes());
         data[16..24].copy_from_slice(&clock.slot.to_le_bytes());
         data[24..32].copy_from_slice(&clock.unix_timestamp.to_le_bytes());
@@ -478,7 +481,7 @@ fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
             && !(u64_at(&record, FEE) <= INSTANT_FEE && stays_in_vault(target, authority, &inner[..n], checks, inner_data, wrap, sol.map(|s| s.0))?)
         {
             let seen = pq.try_borrow_data()?;
-            if u64_at(&seen, 8) != number {
+            if u64_at(&seen, 8) != number || seen[32..64] != action {
                 return Err(Fail::NotQueued.into());
             }
             if checkpoint_slot(latest)? <= u64_at(&seen, 16) && clock.unix_timestamp.saturating_sub(u64_at(&seen, 24) as i64) < FALLBACK_SECONDS {

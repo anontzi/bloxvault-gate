@@ -66,7 +66,7 @@ export function makeRelayer({ chain, signer, lean, executor, minFee = 100_000n }
     // Turning checkpoint mode on makes the vault's mode account, and the relayer pays its rent.
     if (execute.accounts[5]?.address === executor && execute.data.at(-1) === 1) {
       const mode = execute.accounts[9].address
-      if (!await chain.account(mode)) rent += await chain.rent(32)
+      if (!await chain.account(mode)) rent += await chain.rent(64)
     }
     const cost = SIGNATURE_FEE * BigInt(Object.keys(tx.signatures).length) + rent
     if (fee < cost + minFee) throw new Refused(`the order pays ${fee} lamports; this one needs at least ${cost + minFee}`)
