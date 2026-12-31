@@ -10,7 +10,7 @@ A self-custody gate to Solana DeFi, owned by you. Every action needs two keys th
 | Executor (Rust, holds the funds) | `9i9q7tvUqJ1gCASrXMGA9EGdweBS8AQpn6cwHYC2Fb4C` |
 | Balance guard (Lean) | `9SMFvPQ4fYW5f2iutEcHsFjXPguyzqPQALKn4JQk4foa` |
 
-All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5`, so whoever holds that key can change them. The executor burns BBLX mint `FTm1bfhjFwbecFL5EeFXb5hU6Rj6jnV72szmAMWFpump`. The tests passed (24 of 24) with these exact builds in LiteSVM.
+All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5`, so whoever holds that key can change them. The executor burns BBLX mint `FTm1bfhjFwbecFL5EeFXb5hU6Rj6jnV72szmAMWFpump`. The tests passed (25 of 25) in LiteSVM with these exact gate, executor and guard builds.
 
 **First mainnet order** (31 December 2026): [approve and execute in one transaction](https://solscan.io/tx/5oHQLYVMDHJBv1yZakSry2fwhZUCPCdNZ2fSPwNtJatCNw28z2hd1snWQ1rULfJ9yi9U13UR7bPQcXdDiL2jykpK). ML-DSA-44 verified on chain, 0.001 SOL sent from the vault with a balance floor checked by the guard, 69 BBLX burned (vault balance 100 to 31). About 490,000 compute units, 30,000 lamports in fees.
 
@@ -22,7 +22,7 @@ All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5
 - **5% slippage, enforced by the program.** The vault must receive at least 95% of what 0.02 SOL buys at the reserves of the [BBLX pool](https://solscan.io/account/Ek2LqUWXzBt3rLu7W8qZo5GBq8Piz2KKPv8qhrLesTKX), or the opening fails.
 - **Every transaction burns 69 BBLX** from the vault.
 
-Both rules are in the executor program; neither is proven in Lean. **The enforced buy is not on mainnet yet:** the deployed executor still opens a vault without it, until it is upgraded.
+Both rules are in the executor program; neither is proven in Lean. The executor on mainnet was upgraded to this version on 31 December 2026; vaults opened before that stay open.
 
 The price check reads the Pump AMM pool account. If that layout changes, new vaults cannot be opened until the executor is upgraded; vaults already open are not affected.
 
