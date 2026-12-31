@@ -47,6 +47,12 @@ This is what has run on mainnet with test vaults and what has not. There is no a
 - Lending
 - Privacy
 
+## Checkpoint mode (not deployed)
+
+Opt-in per vault, off by default. When it is on, an approved order that moves funds out (a send, a bridge, or anything the program does not recognise) also waits until Blueshift's [Afterglow](https://github.com/blueshift-gg/afterglow) has finalized a post-quantum checkpoint newer than the moment the order was queued, or until 24 hours have passed. Two kinds of order do not wait: a Jupiter swap that must leave the vault with more of what it buys, and a Jupiter Perps request made and paid by the vault. Turning the mode off waits like a send. A new order replaces the one that is waiting.
+
+Afterglow is experimental, unaudited and upgradeable, and on 1 January 2027 it had not finalized a checkpoint on mainnet. Until it does, every waiting order takes the full 24 hours. It only adds a wait: every order still needs the ML-DSA-44 approval. It does not protect a stolen key, and the swap rule trusts the minimum the signer chose. This code is tested in LiteSVM with a made-up checkpoint account, is not proven, not audited, and not on any network.
+
 ## Burn
 
 Every executed order burns 69 BBLX from the vault, enforced by the executor program. A vault holding less can not run an order until more is sent to it. The mint is set when the program is built (`GATE_BURN_MINT`). Closing does not burn.

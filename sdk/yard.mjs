@@ -56,7 +56,7 @@ export function decodePost(text) {
 
 /** The instructions that carry a posted order out, paid by `payer` (a signer). `burn` = { mint, tokenProgram }. */
 export async function executionOf({ post, payer, executor, guard, burn, chain }) {
-  const { authority, done } = await gate.addresses(executor, post.state)
+  const { authority, done, pq } = await gate.addresses(executor, post.state)
   // The vault signs inside the program. The only other signature a post may ask for is from the one-off key it
   // carries itself, never from the payer.
   const extra = post.extra && await createKeyPairSignerFromPrivateKeyBytes(post.extra)
@@ -68,7 +68,7 @@ export async function executionOf({ post, payer, executor, guard, burn, chain })
     const a = (await gate.burnAccount(c.owner, c.mint, c.tokenProgram)).account
     if (!await chain.account(a)) made.push(createAtaIx({ payer, ...c, account: a }))
   }
-  return [...made, gate.executeIx({ executor, relayer: payer, state: post.state, done, authority, action: { ...post.action, accounts, guard }, burn: { ...burn, account } })]
+  return [...made, gate.executeIx({ executor, relayer: payer, state: post.state, done, authority, pq, action: { ...post.action, accounts, guard }, burn: { ...burn, account } })]
 }
 
 // ---- Edgenet ------------------------------------------------------------------------------------------------

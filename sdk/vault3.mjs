@@ -35,6 +35,9 @@ export const ataOf = async (owner, mint, tokenProgram) =>
   (await getProgramDerivedAddress({ programAddress: gate.ATA_PROGRAM, seeds: [enc.encode(owner), enc.encode(tokenProgram), enc.encode(mint)] }))[0]
 
 /** config = { network, lean, executor, guard, scratch, burnMint, pool }. `yard` = { post(seed, text), read() }. */
+/** How long an order that waits for a checkpoint stays good: more than the 24 hour fallback even at 200 ms slots. */
+export const CHECKPOINT_SLOTS = 864_000n
+
 export function createVaultEngine({ config, chain, quote, yard, wait = () => Promise.resolve() }) {
   const { lean, executor, guard, scratch, burnMint } = config
   const network = gate.NETWORK[config.network]
@@ -56,7 +59,8 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
       const state = stateKey.address
       const acc = await chain.account(state)
       const { authority, done } = await gate.addresses(executor, state)
-      const at = { index, stateKey, state, authority, done }
+      const { pq } = await gate.addresses(executor, state)
+      const at = { index, stateKey, state, authority, done, pq, checkpoint: gate.readMode(executor, await chain.account(pq)).on }
       if (acc && acc.owner === lean && acc.data.length === gate.STATE_LEN) {
         const step = Number(u64le(acc.data, 56)), opened = !!(await chain.account(done))
         return { ...at, status: opened ? 'open' : 'opening', step, nonce: u64le(acc.data, 48) }
@@ -175,23 +179,28 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
   }
 
   /** `mode` 'self': approve and run now. `mode` 'yard': approve, then post it for anyone to run. */
-  async function order(keys, action, { create = [], mode = 'yard', extra } = {}) {
+  /** While the vault has checkpoint mode on, an order that is not `instant` is queued with its approval and runs only
+   * after a newer checkpoint (or 24 hours): `mode` 'self' then returns it pending, to run later with `runPosted`. */
+  async function order(keys, action, { create = [], mode = 'yard', extra, instant = false, extraRent = 0n } = {}) {
     const vault = await find(keys)
     if (vault.status !== 'open') throw new Error('open the vault first')
     const burn = await burnToken()
     const account = await ataOf(vault.authority, burn.mint, burn.tokenProgram)
     if ((await tokens(account) ?? 0n) < BURN * 10n ** BigInt(burn.decimals)) throw new Error('the vault needs 69 BBLX for this order: send BBLX to it first')
     const { rent } = await newAccounts(create)
-    const fee = feeFor(mode, rent)
-    await setupCheck(keys, mode === 'self' ? rent : 0n)
-    const expiry = await chain.slot() + (mode === 'self' ? VALID_SLOTS : YARD_SLOTS)
+    const fee = feeFor(mode, rent + extraRent)
+    const waits = vault.checkpoint && !(instant && fee <= gate.INSTANT_FEE)
+    await setupCheck(keys, mode === 'self' ? rent + extraRent : 0n)
+    const expiry = await chain.slot() + (waits ? CHECKPOINT_SLOTS : mode === 'self' ? VALID_SLOTS : YARD_SLOTS)
     // The approval takes the next order number; the post and the program's `done` account speak of that one.
     const number = vault.nonce + 1n
     const text = encodePost({ network: config.network, state: vault.state, nonce: number, expiry, fee, action, create, extra })
     const approve = await approved(keys, vault, action, fee, expiry)
-    if (mode === 'self') return { signature: await runSelf(keys, decodePost(text), [approve]), fee }
-    await own(keys, [approve])
-    const pending = { nonce: number, expiry, fee, post: text }
+    if (mode === 'self' && !waits) return { signature: await runSelf(keys, decodePost(text), [approve]), fee }
+    // Queued in the same transaction, so the wait starts with the approval.
+    await own(keys, [approve, ...(waits ? [gate.queueIx({ executor, state: vault.state, done: vault.done, pq: vault.pq })] : [])])
+    const pending = { nonce: number, expiry, fee, post: text, ...(waits && { waits }) }
+    if (mode === 'self') return pending
     try { return { ...pending, yardTx: await yard.post(keys.seed, text) } }
     catch (e) { throw Object.assign(new Error('approved, but the yard did not take it: ' + e.message), { pending }) }
   }
@@ -209,6 +218,27 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
   const repost = (keys, pending) => yard.post(keys.seed, pending.post)
   /** Nobody ran it yet: run it yourself. */
   const runPosted = async (keys, pending) => ({ signature: await runSelf(keys, decodePost(pending.post)) })
+
+  /** Turn checkpoint mode on or off. Turning it off waits for a checkpoint like any other order. */
+  async function setCheckpointMode(keys, on, mode = 'yard') {
+    const vault = await find(keys)
+    const extraRent = on && !await chain.account(vault.pq) ? await chain.rent(gate.PQ_LEN) : 0n
+    return order(keys, gate.checkpointModeAction(executor, on), { mode, extraRent })
+  }
+
+  /** The approved order that has not run yet, if any: a new approval would replace it. With checkpoint mode on,
+   * `ready` says whether it can run now, and `fallbackAt` (unix seconds) when it can without a checkpoint. */
+  async function waiting(keys) {
+    const vault = await find(keys)
+    if (vault.status !== 'open') return null
+    const state = (await chain.account(vault.state)).data, record = await chain.account(vault.done)
+    if (u64le(state, 20608) !== 1n || u64le(record.data, 0) >= vault.nonce || await chain.slot() > u64le(state, 20616)) return null
+    const seen = gate.readMode(executor, await chain.account(vault.pq))
+    if (!seen.on) return { nonce: vault.nonce, ready: true }
+    const queued = seen.number === vault.nonce, latest = gate.checkpointSlot(await chain.account(gate.AFTERGLOW_LATEST))
+    const fallbackAt = queued ? Number(seen.time) + gate.FALLBACK_SECONDS : null
+    return { nonce: vault.nonce, queued, queuedSlot: seen.slot, checkpointSlot: latest, fallbackAt, ready: queued && (latest > seen.slot || Date.now() / 1000 >= fallbackAt) }
+  }
 
   const authoritySigner = (authority, writable) => ({ address: authority, signer: true, writable })
 
@@ -298,7 +328,17 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
     if (!solOut && inRoute(outAccount)) floors.push({ account: outAccount, atLeast: (await tokens(outAccount) ?? 0n) + q.min - burned(to.mint) })
     if (!solIn && inRoute(inAccount)) floors.push({ account: inAccount, atLeast: (await tokens(inAccount) ?? 0n) - q.amount - burned(from.mint) })
     if (floors.length) action.floors = floors
-    return order(keys, action, { create, mode })
+    // Checkpoint mode: a swap skips the wait only if it must leave the vault with more of what it buys.
+    const vault = await find(keys)
+    let instant = false
+    if (vault.checkpoint) {
+      if (solOut && inRoute(action.wsol) && !floors.some(f => f.account === action.wsol)) {
+        floors.push({ account: action.wsol, atLeast: (await tokens(action.wsol) ?? 0n) + q.min })
+        action.floors = floors
+      }
+      instant = q.min > burned(to.mint) && floors.some(f => f.account === (solOut ? action.wsol : outAccount))
+    }
+    return order(keys, action, { create, mode, instant })
   }
 
   // ---- Jupiter Perps, SOL market ----
@@ -335,7 +375,8 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
     r.action.guard = guard
     // A close pays out to this token account, so it has to exist.
     const create = change === 'close' ? [{ owner: vault.authority, mint, tokenProgram: gate.TOKEN_PROGRAM }] : []
-    return { ...await order(keys, r.action, { create, mode }), request: r.request }
+    // A request belongs to the vault and pays back into it, so it does not wait for a checkpoint.
+    return { ...await order(keys, r.action, { create, mode, instant: true }), request: r.request }
   }
   const perpOpen = (keys, o, mode) => perpsOrder(keys, 'open', o, mode)
   const perpClose = (keys, o, mode) => perpsOrder(keys, 'close', o, mode)
@@ -367,5 +408,5 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
     return amount
   }
 
-  return { find, hasAccount: async a => !!(await chain.account(a)), holdings, openCost, open, order, status, repost, runPosted, sendSol, sendToken, price, swap, bridge, bridgeCost, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint , perps, perpsCost, perpOpen, perpClose, perpPending}
+  return { find, hasAccount: async a => !!(await chain.account(a)), holdings, openCost, open, order, status, repost, runPosted, sendSol, sendToken, price, swap, bridge, bridgeCost, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint , setCheckpointMode, waiting, perps, perpsCost, perpOpen, perpClose, perpPending}
 }

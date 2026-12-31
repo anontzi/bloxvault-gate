@@ -39,6 +39,14 @@ The relayer supplies the instruction. The executor checks it against the approve
 
 Small actions fit approve and execute in one transaction. Larger ones use two.
 
+## Checkpoint mode (not deployed)
+
+The setting is an ordinary signed order whose target is the executor itself, with one data byte (1 on, 0 off), so the Lean program is unchanged and turning it off goes through the same wait. It lives in a 32 byte account `["pq", state]`: on, the queued approval number, slot and time.
+
+`queue` (tag 2) is sent in the same transaction as the approval and notes when the order was first seen; calling it again changes nothing. `execute` then requires Afterglow's `Latest` slot to be later than the queued slot, or 24 hours of clock time. The `Latest` address, its owner and its discriminator are checked. A waiting order is signed to stay good for 864,000 slots, so it outlives the fallback.
+
+Orders that skip the wait must pay a fee of at most 0.02 SOL, since the fee is otherwise a way out: a Jupiter swap with a floor above what a vault token account held before (wrapped SOL the order adds itself does not count), or a Jupiter Perps market request whose owner is the authority and whose funds account is the authority's. The second relies on Jupiter Perps paying a request back to its owner.
+
 ## Swaps
 
 An approval carries one instruction. A token to token swap is one approval: whoever relays can create the token accounts it needs, paying their rent. A swap with native SOL is also one approval: the signed action says how many lamports the executor wraps before the instruction and whether it unwraps afterwards.

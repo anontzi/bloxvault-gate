@@ -14,6 +14,17 @@
 //! here and not by the app: the account must receive at least 95% of what 0.02 SOL buys at the current reserves of the
 //! BBLX pool (before pool fees), whatever route was used.
 //!
+//! Checkpoint mode (off unless the vault turns it on): every order then waits until Blueshift's Afterglow has
+//! finalized a post-quantum checkpoint newer than the moment the order was queued, or until 24 hours have passed, so a
+//! stalled checkpoint can not lock a vault. Afterglow is experimental, unaudited and upgradeable; if it lied, the only
+//! thing lost is this extra wait, and every order still needs the ML-DSA-44 approval. The mode is turned on and off by
+//! an approved order whose target is this program (data: one byte, 1 or 0), so turning it off waits too.
+//!
+//! Two kinds of order do not wait, because what they move stays with the vault, and only with a fee of at most
+//! `INSTANT_FEE`: a Jupiter swap with a floor that makes a token account of the authority end up with more than it had,
+//! and a Jupiter Perps request (open or close) whose owner and funds account are the authority's. The swap rule trusts
+//! the signed floor: it does not price the trade.
+//!
 //! Instructions
 //! - 0 open     [payer (signer, writable), state, done (writable), system program, buyer (writable),
 //!               buyer wrapped SOL account (writable), Token program, authority BBLX account (writable), BBLX mint,
@@ -22,11 +33,14 @@
 //!              data: 0 | minimum BBLX out u64 | n u8 | n flag bytes | swap data
 //! - 1 execute  [relayer (signer, writable), state, done (writable), authority (writable), system program,
 //!               target program, burn token account (writable), burn mint (writable), its token program,
+//!               checkpoint mode account ["pq", state] (writable), Afterglow Latest account,
 //!               then the accounts of the inner instruction, in its own order]
 //!              data: 1 | wrap u64 | unwrap u8 | k u8 | k x (account index u8, floor u64) | n u8
 //!                    | n flag bytes (1 signer, 2 writable) | inner data
 //!              When wrap > 0 or unwrap = 1, two accounts come before the inner ones: the authority's wrapped SOL
 //!              token account (writable) and the Token program.
+//! - 2 queue    [state, done, checkpoint mode account (writable)]  no data. Anyone can call it: it notes when the
+//!              approved order was first seen. Only needed while checkpoint mode is on.
 //!
 //! Native SOL: `wrap` lamports move from the authority into its wrapped SOL account before the instruction, and
 //! `unwrap` closes that account into the authority after it. Both are part of the signed action.
@@ -76,6 +90,19 @@ const TOKEN_PROGRAM: Pubkey = pinocchio_pubkey::pubkey!("TokenkegQfeZyiNwAJbNbGK
 const TOKEN_2022_PROGRAM: Pubkey = pinocchio_pubkey::pubkey!("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 const ATA_PROGRAM: Pubkey = pinocchio_pubkey::pubkey!("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const WSOL: Pubkey = pinocchio_pubkey::pubkey!("So11111111111111111111111111111111111111112");
+/// Blueshift's Afterglow, and the account that names its latest finalized checkpoint.
+pub const AFTERGLOW: Pubkey = pinocchio_pubkey::pubkey!("Afterg1owgMvi2UpoXsuQUsFYPEXR7MXJQfv3T5B1xGQ");
+pub const LATEST: Pubkey = pinocchio_pubkey::pubkey!("4CMuo1Av846ucgabiWVtL7Kyub6SGjhfXNz1RoZyfXMk");
+const LATEST_DISC: [u8; 8] = [0xee, 0x54, 0x39, 0x5b, 0xde, 0x0a, 0xe5, 0xa7];
+/// After this long an order runs without a checkpoint.
+pub const FALLBACK_SECONDS: i64 = 24 * 60 * 60;
+/// The most an order that does not wait can pay the relayer: the fee is the one way it could send SOL out.
+pub const INSTANT_FEE: u64 = 20_000_000;
+pub const JUPITER_PERPS: Pubkey = pinocchio_pubkey::pubkey!("PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu");
+const PERPS_OPEN: [u8; 8] = *include_bytes!("perps_open.bin");
+const PERPS_CLOSE: [u8; 8] = *include_bytes!("perps_close.bin");
+/// The checkpoint mode account: on u8 (padded to 8) | queued approval number u64 | queued slot u64 | queued time i64.
+const PQ_LEN: usize = 32;
 /// The most floors one action can carry.
 pub const MAX_FLOORS: usize = 4;
 const SIGNER: u8 = 1;
@@ -101,8 +128,12 @@ enum Fail {
     AlreadyDone,
     Expired,
     WrongAction,
+    #[allow(dead_code)] // kept so the error numbers after it do not move
     WrongTarget,
     BoughtTooLittle,
+    NotQueued,
+    NoCheckpointYet,
+    BadSetting,
 }
 impl From<Fail> for ProgramError {
     fn from(f: Fail) -> Self {
@@ -114,6 +145,7 @@ fn process(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
     match data.split_first() {
         Some((0, rest)) => open(program_id, accounts, rest),
         Some((1, rest)) => execute(program_id, accounts, rest),
+        Some((2, [])) => queue(program_id, accounts),
         _ => Err(Fail::BadInstruction.into()),
     }
 }
@@ -121,6 +153,107 @@ fn process(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
 fn check_state(state: &AccountInfo) -> ProgramResult {
     if !state.is_owned_by(&LEAN_PROGRAM) || state.data_len() != STATE_LEN || u64_at(&state.try_borrow_data()?, 0) != MAGIC {
         return Err(Fail::NotAState.into());
+    }
+    Ok(())
+}
+
+/// The address of a vault's checkpoint mode account, checked.
+fn pq_bump(program_id: &Pubkey, state: &AccountInfo, pq: &AccountInfo) -> Result<u8, ProgramError> {
+    let (address, bump) = find_program_address(&[b"pq", state.key()], program_id);
+    if pq.key() != &address {
+        return Err(Fail::BadAccounts.into());
+    }
+    Ok(bump)
+}
+
+/// Whether checkpoint mode is on. A vault that never turned it on has no account there.
+fn pq_on(program_id: &Pubkey, pq: &AccountInfo) -> Result<bool, ProgramError> {
+    Ok(pq.is_owned_by(program_id) && pq.data_len() == PQ_LEN && pq.try_borrow_data()?[0] == 1)
+}
+
+/// The newest finalized checkpoint slot, or 0 when there is none to read.
+fn checkpoint_slot(latest: &AccountInfo) -> Result<u64, ProgramError> {
+    if latest.key() != &LATEST {
+        return Err(Fail::BadAccounts.into());
+    }
+    if !latest.is_owned_by(&AFTERGLOW) || latest.data_len() < 16 {
+        return Ok(0);
+    }
+    let data = latest.try_borrow_data()?;
+    Ok(if data[..8] == LATEST_DISC { u64_at(&data, 8) } else { 0 })
+}
+
+/// Turn checkpoint mode on or off, making the account the first time. The relayer pays its rent; the signed fee covers it.
+#[inline(never)]
+fn set_mode(program_id: &Pubkey, relayer: &AccountInfo, state: &AccountInfo, pq: &AccountInfo, bump: [u8; 1], on: u8) -> ProgramResult {
+    if !pq.is_owned_by(program_id) {
+        let seeds = [Seed::from(b"pq"), Seed::from(state.key()), Seed::from(&bump)];
+        let short = Rent::get()?.minimum_balance(PQ_LEN).saturating_sub(pq.lamports());
+        if short > 0 {
+            Transfer { from: relayer, to: pq, lamports: short }.invoke()?;
+        }
+        Allocate { account: pq, space: PQ_LEN as u64 }.invoke_signed(&[Signer::from(&seeds)])?;
+        Assign { account: pq, owner: program_id }.invoke_signed(&[Signer::from(&seeds)])?;
+    }
+    pq.try_borrow_mut_data()?[0] = on;
+    Ok(())
+}
+
+/// Whether the account is a token account the authority owns, and what it holds.
+fn vault_tokens(account: &AccountInfo, authority: &AccountInfo) -> Result<Option<u64>, ProgramError> {
+    if !(account.is_owned_by(&TOKEN_PROGRAM) || account.is_owned_by(&TOKEN_2022_PROGRAM)) || account.data_len() < 165 {
+        return Ok(None);
+    }
+    let data = account.try_borrow_data()?;
+    Ok((data[32..64] == authority.key()[..]).then(|| u64_at(&data, 64)))
+}
+
+/// Whether an order only moves things between the vault's own places (see the top of this file). Read before it runs.
+#[inline(never)]
+fn stays_in_vault(target: &AccountInfo, authority: &AccountInfo, inner: &[AccountInfo], checks: &[u8], data: &[u8], wrap: u64, wsol: Option<&AccountInfo>) -> Result<bool, ProgramError> {
+    if target.key() == &JUPITER {
+        for floor in checks.chunks_exact(9) {
+            let account = inner.get(floor[0] as usize).ok_or(Fail::BadInstruction)?;
+            // Wrapped SOL the order puts there itself does not count as arriving.
+            if wrap > 0 && wsol.is_some_and(|w| w.key() == account.key()) {
+                continue;
+            }
+            if vault_tokens(account, authority)?.is_some_and(|had| u64_at(floor, 1) > had) {
+                return Ok(true);
+            }
+        }
+    } else if target.key() == &JUPITER_PERPS && inner.len() > 1 && (data.starts_with(&PERPS_OPEN) || data.starts_with(&PERPS_CLOSE)) {
+        return Ok(inner[0].key() == authority.key() && vault_tokens(&inner[1], authority)?.is_some());
+    }
+    Ok(false)
+}
+
+/// Note when an approved order was first seen. A later call for the same approval changes nothing.
+fn queue(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
+    let [state, done, pq, ..] = accounts else { return Err(Fail::BadAccounts.into()) };
+    check_state(state)?;
+    pq_bump(program_id, state, pq)?;
+    let (done_address, _) = find_program_address(&[b"done", state.key()], program_id);
+    if done.key() != &done_address || !done.is_owned_by(program_id) || done.data_len() != DONE_LEN || !pq_on(program_id, pq)? {
+        return Err(Fail::BadAccounts.into());
+    }
+    let record = state.try_borrow_data()?;
+    if u64_at(&record, APPROVED) != 1 {
+        return Err(Fail::NotApproved.into());
+    }
+    let number = u64_at(&record, NONCE);
+    if number <= u64_at(&done.try_borrow_data()?, 0) {
+        return Err(Fail::AlreadyDone.into());
+    }
+    let clock = Clock::get()?;
+    if clock.slot > u64_at(&record, EXPIRY) {
+        return Err(Fail::Expired.into());
+    }
+    let mut data = pq.try_borrow_mut_data()?;
+    if u64_at(&data, 8) != number {
+        data[8..16].copy_from_slice(&number.to_le_bytes());
+        data[16..24].copy_from_slice(&clock.slot.to_le_bytes());
+        data[24..32].copy_from_slice(&clock.unix_timestamp.to_le_bytes());
     }
     Ok(())
 }
@@ -255,7 +388,7 @@ fn token_amount(account: &AccountInfo) -> Result<u64, ProgramError> {
 }
 
 fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
-    let [relayer, state, done, authority, system, target, burn_from, burn_mint, burn_program, rest_accounts @ ..] = accounts else { return Err(Fail::BadAccounts.into()) };
+    let [relayer, state, done, authority, system, target, burn_from, burn_mint, burn_program, pq, latest, rest_accounts @ ..] = accounts else { return Err(Fail::BadAccounts.into()) };
     if data.len() < 10 || data[8] > 1 {
         return Err(Fail::BadInstruction.into());
     }
@@ -297,9 +430,11 @@ fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
     if done.key() != &done_address || !done.is_owned_by(program_id) || done.data_len() != DONE_LEN {
         return Err(Fail::BadAccounts.into());
     }
-    // Never itself: the instruction must not be able to start another action.
-    if target.key() == program_id {
-        return Err(Fail::WrongTarget.into());
+    let pq_seed = [pq_bump(program_id, state, pq)?];
+    // This program as the target is the checkpoint mode setting, never a call into itself.
+    let setting = target.key() == program_id;
+    if setting && !(n == 0 && sol.is_none() && k == 0 && matches!(inner_data, [0] | [1])) {
+        return Err(Fail::BadSetting.into());
     }
 
     // The signed hash covers the inner instruction exactly: its program, accounts, flags and data.
@@ -332,11 +467,23 @@ fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
         if number <= u64_at(&last, 0) {
             return Err(Fail::AlreadyDone.into());
         }
-        if Clock::get()?.slot > u64_at(&record, EXPIRY) {
+        let clock = Clock::get()?;
+        if clock.slot > u64_at(&record, EXPIRY) {
             return Err(Fail::Expired.into());
         }
         if action != record[ACTION..ACTION + 32] {
             return Err(Fail::WrongAction.into());
+        }
+        if pq_on(program_id, pq)?
+            && !(u64_at(&record, FEE) <= INSTANT_FEE && stays_in_vault(target, authority, &inner[..n], checks, inner_data, wrap, sol.map(|s| s.0))?)
+        {
+            let seen = pq.try_borrow_data()?;
+            if u64_at(&seen, 8) != number {
+                return Err(Fail::NotQueued.into());
+            }
+            if checkpoint_slot(latest)? <= u64_at(&seen, 16) && clock.unix_timestamp.saturating_sub(u64_at(&seen, 24) as i64) < FALLBACK_SECONDS {
+                return Err(Fail::NoCheckpointYet.into());
+            }
         }
         fee = u64_at(&record, FEE);
         // Used up before anything else runs.
@@ -369,7 +516,11 @@ fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
         }
     }
 
-    slice_invoke_signed(&Instruction { program_id: target.key(), data: inner_data, accounts: metas }, &infos[..n], &[Signer::from(&seeds)])?;
+    if setting {
+        set_mode(program_id, relayer, state, pq, pq_seed, inner_data[0])?;
+    } else {
+        slice_invoke_signed(&Instruction { program_id: target.key(), data: inner_data, accounts: metas }, &infos[..n], &[Signer::from(&seeds)])?;
+    }
 
     // Floors are checked right after the instruction, before any unwrap.
     if let Some(guard) = guard {

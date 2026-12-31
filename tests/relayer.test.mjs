@@ -18,7 +18,7 @@ import { LEAN_TEST_ID as lean, GUARD_TEST_ID as guard } from './lean-id.mjs'
 const file = p => new URL(p, import.meta.url).pathname
 const SOL = 1_000_000_000n, FEE = 3_000_000n, network = gate.NETWORK.devnet
 const enc = getAddressEncoder()
-let svm, executor, payer, vaultKey, stateKey, state, authority, done, burn, scratch, mldsa, key, relayer
+let svm, executor, payer, vaultKey, stateKey, state, authority, done, pq, burn, scratch, mldsa, key, relayer
 
 async function send(ixs) {
   const tx = await signTransactionMessageWithSigners(pipe(
@@ -45,7 +45,7 @@ const solSend = (dest, amount) => {
 }
 const approval = (action, fee = FEE, by = vaultKey) => gate.approveIx({ lean, scratch, state, vaultKey: by, expiry: 1000n, fee, action,
   signature: gate.signOrder(gate.orderHash({ network, lean, state, nonce: gate.nextNonce(Uint8Array.from(svm.getAccount(state).data)), expiry: 1000n, fee, action }), mldsa.secretKey) })
-const execute = (action, by = relayer) => gate.executeIx({ executor, relayer: by, state, done, authority, burn, action })
+const execute = (action, by = relayer) => gate.executeIx({ executor, relayer: by, state, done, authority, pq, burn, action })
 const wire = (instructions, by = relayer) => relayedTransaction({ relayer: by, blockhash: { blockhash: svm.latestBlockhash(), lastValidBlockHeight: 0n }, instructions })
 const dest = async () => (await generateKeyPairSigner()).address
 const refused = async (w, why) => {
@@ -70,7 +70,7 @@ before(async () => {
   svm.airdrop(key.address, lamports(SOL))
   mldsa = gate.newKey(new Uint8Array(32).fill(9))
   svm.warpToSlot(10n)
-  ;({ authority, done } = await gate.addresses(executor, state))
+  ;({ authority, done, pq } = await gate.addresses(executor, state))
   const create = new Uint8Array(52), v = new DataView(create.buffer)
   v.setBigUint64(4, SOL, true); v.setBigUint64(12, BigInt(gate.STATE_LEN), true); create.set(enc.encode(lean), 20)
   await send([{ programAddress: gate.SYSTEM_PROGRAM, data: create, accounts: [payer, stateKey].map(s => ({ address: s.address, role: AccountRole.WRITABLE_SIGNER, signer: s })) },

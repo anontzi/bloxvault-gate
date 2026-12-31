@@ -25,7 +25,7 @@ export const newKey = seed => ml_dsa44.keygen(seed)
 
 export async function addresses(executor, state) {
   const derive = async seed => (await getProgramDerivedAddress({ programAddress: executor, seeds: [seed, enc.encode(state)] }))[0]
-  return { authority: await derive('gate'), done: await derive('done') }
+  return { authority: await derive('gate'), done: await derive('done'), pq: await derive('pq') }
 }
 
 // ---- Lean program: set up a vault ----
@@ -118,7 +118,36 @@ export const openIx = ({ executor, payer, state, done, buyer, wsol, passing, bur
   data: concat([[0], u64(minOut), [swap.accounts.length], swap.accounts.map(flagsOf), swap.data]),
 })
 
-export function executeIx({ executor, relayer, state, done, authority, burn, action }) {
+/** Blueshift's Afterglow account that names its latest finalized post-quantum checkpoint. */
+export const AFTERGLOW_LATEST = address('4CMuo1Av846ucgabiWVtL7Kyub6SGjhfXNz1RoZyfXMk')
+
+/** The order that turns a vault's checkpoint mode on or off. While it is on, turning it off waits like any order. */
+export const checkpointModeAction = (executor, on) => ({ program: executor, accounts: [], data: new Uint8Array([on ? 1 : 0]) })
+
+/** The most an order that skips the checkpoint wait can pay the relayer (the program's `INSTANT_FEE`). */
+export const INSTANT_FEE = 20_000_000n
+export const PQ_LEN = 32
+export const FALLBACK_SECONDS = 24 * 60 * 60
+
+/** The checkpoint mode account: whether the mode is on, and which approval was queued when. Null reads as off. */
+export function readMode(executor, account) {
+  if (!account || account.owner !== executor || account.data.length !== PQ_LEN) return { on: false, number: 0n, slot: 0n, time: 0n }
+  const v = new DataView(account.data.buffer, account.data.byteOffset)
+  return { on: account.data[0] === 1, number: v.getBigUint64(8, true), slot: v.getBigUint64(16, true), time: v.getBigInt64(24, true) }
+}
+
+/** The slot of Afterglow's newest finalized checkpoint, from its Latest account; 0 when there is none. */
+export function checkpointSlot(account) {
+  const disc = [0xee, 0x54, 0x39, 0x5b, 0xde, 0x0a, 0xe5, 0xa7]
+  if (!account || account.owner !== 'Afterg1owgMvi2UpoXsuQUsFYPEXR7MXJQfv3T5B1xGQ' || account.data.length < 16 || disc.some((b, i) => account.data[i] !== b)) return 0n
+  return new DataView(account.data.buffer, account.data.byteOffset).getBigUint64(8, true)
+}
+
+/** Note on chain when the approved order was first seen. Anyone can send it; needed only while checkpoint mode is on. */
+export const queueIx = ({ executor, state, done, pq }) =>
+  ({ programAddress: executor, accounts: [ro(state), ro(done), rw(pq)], data: new Uint8Array([2]) })
+
+export function executeIx({ executor, relayer, state, done, authority, pq, burn, action }) {
   const inner = action.accounts.map(a => {
     // The authority signs inside the program, never in the transaction.
     if (a.signer && a.address !== authority) return signs(a.keypair, a.writable)
@@ -127,7 +156,7 @@ export function executeIx({ executor, relayer, state, done, authority, burn, act
   const sol = (action.wrap ?? 0n) > 0n || action.unwrap ? [rw(action.wsol), ro(TOKEN_PROGRAM)] : []
   return {
     programAddress: executor,
-    accounts: [signs(relayer, true), ro(state), rw(done), rw(authority), ro(SYSTEM_PROGRAM), ro(action.program), rw(burn.account), rw(burn.mint), ro(burn.tokenProgram), ...sol, ...inner, ...(action.floors?.length ? [ro(action.guard)] : [])],
+    accounts: [signs(relayer, true), ro(state), rw(done), rw(authority), ro(SYSTEM_PROGRAM), ro(action.program), rw(burn.account), rw(burn.mint), ro(burn.tokenProgram), rw(pq), ro(AFTERGLOW_LATEST), ...sol, ...inner, ...(action.floors?.length ? [ro(action.guard)] : [])],
     data: concat([[1], guardsOf(action), [action.accounts.length], action.accounts.map(flagsOf), action.data]),
   }
 }

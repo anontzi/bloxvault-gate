@@ -2,11 +2,12 @@
 // Build first: npm run build:lean && npm run build:program
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { LiteSVM, FailedTransactionMetadata } from 'litesvm'
 import {
   generateKeyPairSigner, createTransactionMessage, setTransactionMessageFeePayerSigner, setTransactionMessageLifetimeUsingBlockhash,
   setTransactionMessageConfig, appendTransactionMessageInstructions, signTransactionMessageWithSigners, pipe, lamports,
-  getAddressEncoder, getBase64EncodedWireTransaction, AccountRole,
+  getAddressEncoder, getBase64EncodedWireTransaction, AccountRole, getProgramDerivedAddress,
 } from '@solana/kit'
 import * as gate from '../sdk/index.mjs'
 import { giveBurnToken, BURN, ONE } from './burn.mjs'
@@ -16,7 +17,7 @@ import { LEAN_TEST_ID as lean, GUARD_TEST_ID as guard } from './lean-id.mjs'
 const file = p => new URL(p, import.meta.url).pathname
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', SOL = 1_000_000_000n
 const enc = getAddressEncoder(), network = gate.NETWORK.devnet
-let scratch, burn, svm, executor, relayer, vaultKey, stateKey, mldsa, state, authority, done, mint, vaultToken, destToken, otherToken, size
+let scratch, burn, svm, executor, relayer, vaultKey, stateKey, mldsa, state, authority, done, pq, mint, vaultToken, destToken, otherToken, size
 
 async function send(ixs, payer = relayer) {
   const tx = await signTransactionMessageWithSigners(pipe(
@@ -58,7 +59,7 @@ function approve(action, { expiry = 1000n, fee = 0n, key = mldsa, by = vaultKey,
   const order = gate.orderHash({ network, lean, state, nonce: nonce(), expiry, fee, action, ...signed })
   return gate.approveIx({ lean, scratch, state, vaultKey: by, expiry, fee, action, signature: gate.signOrder(order, key.secretKey) })
 }
-const execute = (action, by = relayer) => gate.executeIx({ executor, relayer: by, state, done, authority, burn, action })
+const execute = (action, by = relayer) => gate.executeIx({ executor, relayer: by, state, done, authority, pq, burn, action })
 
 async function refused(ix, why) {
   const snap = () => [approved(), nonce(), bal(authority), held(vaultToken), data(done).join()]
@@ -82,7 +83,7 @@ before(async () => {
   svm.airdrop(relayer.address, lamports(100n * SOL))
   mldsa = gate.newKey(new Uint8Array(32).fill(7))
   svm.warpToSlot(10n)
-  ;({ authority, done } = await gate.addresses(executor, state))
+  ;({ authority, done, pq } = await gate.addresses(executor, state))
   ;[mint, vaultToken, destToken, otherToken] = await Promise.all([1, 2, 3, 4].map(async () => (await generateKeyPairSigner()).address))
   const m = new Uint8Array(82); m[44] = 6; m[45] = 1
   setToken(mint, m)
@@ -266,6 +267,153 @@ test('signed floors, checked by the Lean guard, stop a result the signer did not
   assert.equal(bal(authority), keep)
 })
 
+// ---- Checkpoint mode. The Latest account is made up here: LiteSVM stands in for Afterglow. ----
+const AFTERGLOW = 'Afterg1owgMvi2UpoXsuQUsFYPEXR7MXJQfv3T5B1xGQ'
+const checkpoint = (slot, { owner = AFTERGLOW, disc = [0xee, 0x54, 0x39, 0x5b, 0xde, 0x0a, 0xe5, 0xa7] } = {}) => {
+  const d = new Uint8Array(175); d.set(disc, 0); new DataView(d.buffer).setBigUint64(8, slot, true)
+  svm.setAccount({ address: gate.AFTERGLOW_LATEST, data: d, executable: false, lamports: lamports(3_000_000n), programAddress: owner, space: 175n })
+}
+const later = seconds => { const c = svm.getClock(); c.unixTimestamp += seconds; svm.setClock(c) }
+const queue = () => gate.queueIx({ executor, state, done, pq })
+const FAR = 10_000_000n
+async function order(action, options) { const r = await send([approve(action, { expiry: FAR, fee: 3_000_000n, ...options })]); assert.ok(r.ok, r.err + r.logs) }
+const runs = async (ix, what) => { const r = await send([ix]); if (!r.ok) console.log(r.logs); assert.ok(r.ok, `${what}: ${r.err}\n${r.logs}`) }
+const on = () => svm.getAccount(pq).exists === false ? 0 : (data(pq)[0] ?? 0)
+
+test('checkpoint mode: off by default, a normal order runs at once', async () => {
+  svm.warpToSlot(100n)
+  await order(tokenSend(1n))
+  await refused(queue(), 'queueing while off')
+  await runs(execute(tokenSend(1n)), 'send while off')
+})
+
+test('checkpoint mode: an approved order turns it on', async () => {
+  const set = gate.checkpointModeAction(executor, true)
+  await order(set)
+  await runs(execute(set), 'turning it on')
+  assert.equal(on(), 1)
+})
+
+test('checkpoint mode: an order waits for a checkpoint newer than its queueing', async () => {
+  const action = tokenSend(2n)
+  checkpoint(50n)
+  await order(action)
+  await refused(execute(action), 'run without queueing')
+  await runs(queue(), 'queue')
+  await refused(execute(action), 'run with an older checkpoint')
+  checkpoint(100n)
+  await refused(execute(action), 'run with a checkpoint of the same slot')
+  checkpoint(101n, { owner: gate.SYSTEM_PROGRAM })
+  await refused(execute(action), 'a Latest not owned by Afterglow')
+  checkpoint(101n, { disc: [1, 2, 3, 4, 5, 6, 7, 8] })
+  await refused(execute(action), 'another kind of account')
+  checkpoint(101n)
+  const swapped = execute(action); swapped.accounts[10] = { address: otherToken, role: AccountRole.READONLY }
+  await refused(swapped, 'another account in place of Latest')
+  const hidden = execute(action); hidden.accounts[9] = { address: otherToken, role: AccountRole.WRITABLE }
+  await refused(hidden, 'another account in place of the mode account')
+  const before = held(destToken)
+  await runs(execute(action), 'after the checkpoint')
+  assert.equal(held(destToken) - before, 2n)
+})
+
+test('checkpoint mode: queueing again does not restart the wait; a new order does', async () => {
+  checkpoint(0n)
+  await order(tokenSend(3n))
+  await runs(queue(), 'queue')
+  const first = data(pq).join()
+  svm.warpToSlot(200n)
+  await runs(queue(), 'queue again')
+  assert.equal(data(pq).join(), first)
+  await order(tokenSend(4n))
+  await refused(execute(tokenSend(4n)), 'the new order rides on the old queueing')
+  await refused(execute(tokenSend(3n)), 'the replaced order')
+})
+
+test('checkpoint mode: with no checkpoint, an order runs after 24 hours and not before', async () => {
+  const action = tokenSend(4n)
+  await runs(queue(), 'queue')
+  later(24n * 3600n - 1n)
+  await refused(execute(action), 'one second early')
+  later(1n)
+  await runs(execute(action), 'after 24 hours')
+})
+
+const JUP = gate.JUPITER, PERPS = 'PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu'
+/** A vault swap through the stand-in: 100 tokens out of the vault, `out` into `dest`, with a floor on what `dest` ends with. */
+async function swapOf({ out = 90n, dest, floor, fee = 1_000_000n } = {}) {
+  const pool = (await getProgramDerivedAddress({ programAddress: JUP, seeds: ['pool'] }))[0]
+  const poolIn = (await generateKeyPairSigner()).address, poolOut = (await generateKeyPairSigner()).address
+  setToken(poolIn, tokenAccount(pool, 0n)); setToken(poolOut, tokenAccount(pool, 1_000_000n))
+  const d = new Uint8Array(16), v = new DataView(d.buffer); v.setBigUint64(0, 100n, true); v.setBigUint64(8, out, true)
+  const w = a => ({ address: a, writable: true }), r = a => ({ address: a })
+  return { fee, action: { program: JUP, data: d, guard, accounts: [{ address: authority, signer: true }, w(vaultToken), w(poolIn), w(poolOut), w(dest), r(pool), r(TOKEN)], floors: [{ account: dest, atLeast: floor }] } }
+}
+async function ownToken(amount) { const a = (await generateKeyPairSigner()).address; setToken(a, tokenAccount(authority, amount)); return a }
+
+test('checkpoint mode: a swap that pays into the vault does not wait', async () => {
+  svm.addProgramFromFile(JUP, file('./jup-standin/target/deploy/jup_standin.so'))
+  const mine = await ownToken(500n)
+  const good = await swapOf({ dest: mine, floor: 590n })
+  await order(good.action, { fee: good.fee })
+  await runs(execute(good.action), 'an instant swap')
+  assert.equal(held(mine), 590n)
+})
+
+test('checkpoint mode: a swap that gains the vault nothing, pays elsewhere or pays a big fee waits', async () => {
+  const mine = await ownToken(500n)
+  for (const [why, o] of [
+    ['no gain asked', await swapOf({ dest: mine, floor: 500n })],
+    ['paid to someone else', await swapOf({ dest: destToken, floor: held(destToken) + 1n })],
+    ['a fee above the instant limit', await swapOf({ dest: mine, floor: 590n, fee: 20_000_001n })],
+  ]) {
+    await order(o.action, { fee: o.fee })
+    await refused(execute(o.action), why)
+  }
+})
+
+test('checkpoint mode: a perps request for the vault does not wait; anything else to perps does', async () => {
+  svm.addProgramFromFile(PERPS, file('./noop/target/deploy/noop.so'))
+  const funds = await ownToken(0n)
+  const disc = n => sha256(new TextEncoder().encode('global:' + n)).subarray(0, 8)
+  const request = (data, owner = authority, pays = funds) => ({ program: PERPS, data, accounts: [{ address: owner, signer: owner === authority }, { address: pays, writable: true }] })
+  for (const name of ['create_increase_position_market_request', 'create_decrease_position_market_request']) {
+    const a = request(disc(name))
+    await order(a)
+    await runs(execute(a), name)
+  }
+  for (const [why, a] of [
+    ['another instruction', request(disc('instant_decrease_position'))],
+    ['another funds account', request(disc('create_decrease_position_market_request'), authority, destToken)],
+    ['another owner', request(disc('create_decrease_position_market_request'), otherToken)],
+  ]) {
+    await order(a)
+    await refused(execute(a), why)
+  }
+})
+
+test('checkpoint mode: turning it off waits too', async () => {
+  const off = gate.checkpointModeAction(executor, false)
+  await order(off)
+  await refused(execute(off), 'turned off without waiting')
+  await runs(queue(), 'queue')
+  await refused(execute(off), 'turned off before a checkpoint')
+  checkpoint(1000n)
+  await runs(execute(off), 'turned off after a checkpoint')
+  assert.equal(on(), 0)
+  await order(tokenSend(1n))
+  await runs(execute(tokenSend(1n)), 'at once again')
+})
+
+test('checkpoint mode: a setting order can carry nothing else', async () => {
+  const bad = { ...gate.checkpointModeAction(executor, true), data: new Uint8Array([2]) }
+  await order(bad)
+  await refused(execute(bad), 'an unknown value')
+  const extra = { program: executor, accounts: tokenSend(1n).accounts, data: new Uint8Array([1]) }
+  await order(extra)
+  await refused(execute(extra), 'accounts on a setting order')
+})
+
 test('closing needs both signatures, and returns the rent to the vault key', async () => {
   svm.warpToSlot(50n)
   const rent = bal(state), before = bal(vaultKey.address)
@@ -309,7 +457,7 @@ test('every order burns 69 BBLX; the fee payer can be the vault key and close it
   const run = async own => {
     const order = gate.orderHash({ network, lean, state: s2, nonce: gate.nextNonce(data(s2)), expiry: 1000n, action: move })
     assert.ok((await send([gate.approveIx({ lean, scratch, state: s2, vaultKey: relayer, expiry: 1000n, action: move, signature: gate.signOrder(order, mldsa.secretKey) })])).ok)
-    return send([gate.executeIx({ executor, relayer, state: s2, done: v.done, authority: v.authority, burn: own, action: move })])
+    return send([gate.executeIx({ executor, relayer, state: s2, done: v.done, authority: v.authority, pq: v.pq, burn: own, action: move })])
   }
   const short = await giveBurnToken(svm, v.authority, BURN - 1n)
   assert.equal((await run(short)).ok, false, 'ran with less than 69')

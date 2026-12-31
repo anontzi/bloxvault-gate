@@ -198,6 +198,42 @@ test('swap SOL into a token inside the vault and back again', async () => {
   assert.ok(bal(relayerKey.address) >= relayerBefore, 'the relayer is not out of pocket')
 })
 
+test('checkpoint mode through the engine: sends wait, swaps do not', async () => {
+  const to = (await generateKeyPairSigner()).address
+  // LiteSVM's clock starts at 0; the engine compares the queue time with the real one.
+  const clock = svm.getClock(); clock.unixTimestamp = BigInt(Math.floor(Date.now() / 1000)); svm.setClock(clock)
+  await viaYard(engine.setCheckpointMode(keys, true))
+  assert.equal((await engine.find(keys)).checkpoint, true)
+
+  const before = bal(to)
+  const sent = await engine.sendSol(keys, to, 10_000_000n)
+  assert.equal(sent.waits, true)
+  assert.equal((await watch()).length, 0, 'the watcher ran it before a checkpoint')
+  assert.equal((await engine.waiting(keys)).ready, false)
+  assert.equal(bal(to), before)
+
+  const d = new Uint8Array(175); d.set([0xee, 0x54, 0x39, 0x5b, 0xde, 0x0a, 0xe5, 0xa7])
+  new DataView(d.buffer).setBigUint64(8, svm.getClock().slot + 1n, true)
+  svm.setAccount({ address: gate.AFTERGLOW_LATEST, data: d, executable: false, lamports: lamports(SOL), programAddress: 'Afterg1owgMvi2UpoXsuQUsFYPEXR7MXJQfv3T5B1xGQ', space: 175n })
+  assert.equal((await engine.waiting(keys)).ready, true)
+  assert.equal((await watch()).length, 1, logs.join('\n'))
+  assert.equal(bal(to) - before, 10_000_000n)
+
+  // A swap stays in the vault: it runs from the yard at once, both ways. The checkpoint is now older than the order.
+  const vault = await engine.find(keys)
+  await viaYard(engine.swap(keys, await engine.price(keys, gate.WSOL, TOKEN, SOL / 20n), 'yard'))
+  await engine.swap(keys, await engine.price(keys, TOKEN, gate.WSOL, SOL / 200n), 'self')
+  assert.deepEqual((await engine.holdings(vault)).tokens, [])
+
+  const off = await engine.setCheckpointMode(keys, false, 'self')
+  assert.equal(off.waits, true)
+  assert.equal((await engine.find(keys)).checkpoint, true)
+  new DataView(d.buffer).setBigUint64(8, svm.getClock().slot + 1n, true)
+  svm.setAccount({ address: gate.AFTERGLOW_LATEST, data: d, executable: false, lamports: lamports(SOL), programAddress: 'Afterg1owgMvi2UpoXsuQUsFYPEXR7MXJQfv3T5B1xGQ', space: 175n })
+  await engine.runPosted(keys, off)
+  assert.equal((await engine.find(keys)).checkpoint, false)
+})
+
 test('close refuses while anything is left, then returns the rent', async () => {
   await assert.rejects(engine.close(keys), /move everything out/)
   const vault = await engine.find(keys), to = (await generateKeyPairSigner()).address

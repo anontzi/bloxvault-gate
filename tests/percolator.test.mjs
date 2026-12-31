@@ -20,7 +20,7 @@ const PERC = new URL('./percolator/percolator.so', import.meta.url).pathname
 const skip = existsSync(PERC) ? false : 'percolator.so is not there yet'
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const enc = getAddressEncoder()
-let scratch, burn, svm, executor, payer, relayer, vaultKey, stateKey, mldsa, state, vault, done, lastSize
+let scratch, burn, svm, executor, payer, relayer, vaultKey, stateKey, mldsa, state, vault, done, pq, lastSize
 
 async function send(signer, ixs) {
   const msg = pipe(
@@ -91,7 +91,7 @@ async function own(name, a, { key = mldsa } = {}) {
   const order = gate.orderHash({ network: gate.NETWORK.devnet, lean, state, nonce: gate.nextNonce(Uint8Array.from(svm.getAccount(state).data)), expiry, action: a })
   const approved = await send(relayer, [gate.approveIx({ lean, scratch, state, vaultKey, expiry, action: a, signature: gate.signOrder(order, key.secretKey) })])
   if (!approved.ok) return approved
-  const res = await send(relayer, [gate.executeIx({ executor, relayer, state, done, authority: vault, burn, action: a })])
+  const res = await send(relayer, [gate.executeIx({ executor, relayer, state, done, authority: vault, pq, burn, action: a })])
   if (res.ok) console.log(`  ${name}: ${res.cu} compute units, ${lastSize} bytes`)
   return res
 }
@@ -118,7 +118,7 @@ before(async () => {
   ;[payer, relayer, vaultKey, stateKey, oracle, other] = await Promise.all([1, 2, 3, 4, 5, 6].map(() => generateKeyPairSigner()))
   for (const k of [payer, relayer]) svm.airdrop(k.address, lamports(20_000_000_000n))
   state = stateKey.address
-  ;({ authority: vault, done } = await gate.addresses(executor, state))
+  ;({ authority: vault, done, pq } = await gate.addresses(executor, state))
   mint = (await generateKeyPairSigner()).address
   const m = new Uint8Array(82); m[44] = 6; m[45] = 1
   account(mint, TOKEN, m)

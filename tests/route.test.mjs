@@ -46,7 +46,7 @@ test('real route shapes go through the vault', async () => {
   svm.warpToSlot(10n)
   const [relayer, vaultKey, stateKey] = await Promise.all([1, 2, 3].map(() => generateKeyPairSigner()))
   const state = stateKey.address, network = gate.NETWORK.devnet, mldsa = gate.newKey(new Uint8Array(32).fill(7))
-  const { authority, done } = await gate.addresses(executor, state)
+  const { authority, done, pq } = await gate.addresses(executor, state)
   svm.airdrop(relayer.address, lamports(100n * SOL)); svm.airdrop(authority, lamports(SOL))
 
   let size
@@ -87,7 +87,7 @@ test('real route shapes go through the vault', async () => {
     const nonce = gate.nextNonce(Uint8Array.from(svm.getAccount(state).data))
     const order = gate.orderHash({ network, lean, state, nonce, expiry: 1000n, action })
     await send([gate.approveIx({ lean, scratch, state, vaultKey, expiry: 1000n, action, signature: gate.signOrder(order, mldsa.secretKey) })])
-    const cu = await send([gate.executeIx({ executor, relayer, state, done, authority, burn, action })])
+    const cu = await send([gate.executeIx({ executor, relayer, state, done, authority, pq, burn, action })])
     console.log(`  ${name}: ${accounts.length} accounts listed, execute ${size} of 4096 bytes, ${cu} CU without the swap`)
   }
 })
