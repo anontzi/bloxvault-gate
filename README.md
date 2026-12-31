@@ -16,6 +16,8 @@ All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5
 
 **Vault for 0.1 SOL** (31 December 2026): a second test vault paid its rent, bought BBLX with 0.02 SOL through Jupiter straight into the vault, kept the rest as SOL, then ran [one order](https://solscan.io/tx/3NdrwuxrRPx9vZ4YYYP6Wm4VHMDt8JEVjNWH4xegzsu7znwgt8JM1yVbYbQ2ZePs9RnQsdRKJYASu5Jxov7QL6Nf) that burned 69 of it. The buy was done by a test script from the funding wallet, not by the vault programs.
 
+**Enforced buy and first swap** (31 December 2026): after the executor upgrade, a third test vault [bought its BBLX while opening](https://solscan.io/tx/2kYGzJkU5HhhnS9HTBaoUBhHbujgxjju4FRrFwWQ2qW11ywxnPBirwhQFGraYwwq5jfR6JszeWTvnV41USwoU8eH), with the program checking the price. It then [swapped 0.005 SOL from the vault to 0.306 USDC](https://solscan.io/tx/5kibLPNJ1JomkyBKtPLkPJBiwxBYsHcpYNm9Gca8KuvexmNxg4ThT9rFgoGv6SAJYUgRd4Q97MP8mWiWXs5cvXBN) through Jupiter with one ML-DSA signed order: signed floors checked, 69 BBLX burned.
+
 ## BBLX is at the core
 
 - **Every new vault buys BBLX.** A vault runs no order until it is opened, and opening it swaps 0.02 SOL into BBLX through Jupiter, delivered to the vault.
@@ -32,7 +34,7 @@ Apart from the program deploy and the test orders, none of this is live yet.
 
 **First**
 1. Mainnet deploy (done: programs deployed, test orders run)
-2. Swaps (tested on a copy of mainnet)
+2. Swaps (first one run on mainnet with a test vault)
 3. Perps
 4. Bridge from X Layer into the vault, starting with USDC
 
@@ -110,7 +112,7 @@ Routes through BisonFi and ZeroFi failed in the copy, and failed the same way fr
 
 Native SOL: the executor wraps it before the swap and unwraps it after, in the same transaction and as part of the signed action. SOL to USDC, USDC to SOL and SOL to BONK ran this way on a mainnet copy, and the unit tests cover a changed wrap amount, a skipped unwrap and a wrong wrapped-SOL account.
 
-Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), or a swap or trade on a live network.
+Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), or a perps trade on a live network. On mainnet one swap (SOL to USDC) has run; the other pairs above ran on the copy only.
 
 ## Build and test
 

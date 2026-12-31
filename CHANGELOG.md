@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- First swap from a vault on mainnet: 0.005 SOL to USDC through Jupiter, one ML-DSA signed order, 69 BBLX burned.
 - Opening a vault now buys its BBLX: 0.02 SOL through Jupiter, with 5% slippage checked on chain against the BBLX pool. The mainnet executor is upgraded to it.
 - Ran the 0.1 SOL vault setup on mainnet: rent, a 0.02 SOL BBLX buy into the vault, then one order with its burn.
 - First mainnet order from a test vault: ML-DSA verified on chain, balance floor checked, 69 BBLX burned.
