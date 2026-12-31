@@ -17,5 +17,5 @@ for (const e of out.errors ?? []) if (e.severity === 'error') console.log(e.form
 if ((out.errors ?? []).some((e) => e.severity === 'error')) process.exit(1);
 mkdirSync('out', { recursive: true });
 for (const file of Object.values(out.contracts)) for (const [name, c] of Object.entries(file))
-  if (['BloxVault', 'BloxVaultFactory', 'MockToken', 'MockMessenger', 'MockRouter', 'MockNft', 'Attacker'].includes(name))
+  if (['BloxVault', 'BloxVaultProxy', 'BloxVaultFactory', 'MockToken', 'MockMessenger', 'MockRouter', 'MockNft', 'Attacker'].includes(name))
     writeFileSync(`out/${name}.json`, JSON.stringify({ abi: c.abi, bytecode: '0x' + c.evm.bytecode.object, deployed: '0x' + c.evm.deployedBytecode.object }));

@@ -8,7 +8,7 @@ import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
 import * as sdk from '../sdk.mjs';
 
 const art = (n) => JSON.parse(readFileSync(`out/${n}.json`));
-const [V, F, T, M, R, N] = ['BloxVault', 'BloxVaultFactory', 'MockToken', 'MockMessenger', 'MockRouter', 'MockNft'].map(art);
+const [V, P, F, T, M, R, N] = ['BloxVault', 'BloxVaultProxy', 'BloxVaultFactory', 'MockToken', 'MockMessenger', 'MockRouter', 'MockNft'].map(art);
 const DEPLOYER = '0x4e59b44847b379578588920ca78fbf26c0b4956c';
 const verifierCode = '0x' + readFileSync('vendor/ml-dsa-fv/mldsa44.hex', 'utf8').trim().replace(/^0x/, '');
 const user = privateKeyToAccount(generatePrivateKey()), thief = privateKeyToAccount(generatePrivateKey()), bot = privateKeyToAccount(generatePrivateKey());
@@ -24,7 +24,8 @@ assert.equal(sdk.maxBridgeFee(1_000_000n, { minimumFee: 1.4, forwardFee: { high:
 
 const init = { verifier: sdk.initCodeFor(verifierCode) };
 const at = (code) => getContractAddress({ opcode: 'CREATE2', from: DEPLOYER, salt: pad('0x00'), bytecode: code });
-init.factory = concat([F.bytecode, encodeAbiParameters([{ type: 'address' }], [at(init.verifier)])]);
+init.code = concat([V.bytecode, encodeAbiParameters([{ type: 'address' }], [at(init.verifier)])]);
+init.factory = concat([F.bytecode, encodeAbiParameters([{ type: 'address' }, { type: 'address' }], [user.address, at(init.code)])]);
 const verifier = at(init.verifier), factory = at(init.factory);
 
 let salt; const seen = []; let port = 8700;
@@ -38,9 +39,9 @@ for (const id of [196, 8453, 1]) {
     const w = (account) => createWalletClient({ account, chain, transport: http() });
     const wait = async (hash) => { const r = await pub.waitForTransactionReceipt({ hash }); assert.equal(r.status, 'success'); return r; };
     let setup = 0n;
-    for (const n of ['verifier', 'factory']) setup += (await wait(await w(bot).sendTransaction({ to: DEPLOYER, data: concat([pad('0x00'), init[n]]) }))).gasUsed;
+    for (const n of ['verifier', 'code', 'factory']) setup += (await wait(await w(bot).sendTransaction({ to: DEPLOYER, data: concat([pad('0x00'), init[n]]) }))).gasUsed;
 
-    if (!salt) { const t0 = Date.now(); const m = sdk.mine(factory, V.bytecode, verifier, user.address, keyHash); salt = m.salt; console.log(`found a 1111 address after ${m.tries} tries, ${Date.now() - t0} ms`); }
+    if (!salt) { const t0 = Date.now(); const m = sdk.mine(factory, P.bytecode, user.address, keyHash); salt = m.salt; console.log(`found a 1111 address after ${m.tries} tries, ${Date.now() - t0} ms`); }
     const vault = await pub.readContract({ address: factory, abi: F.abi, functionName: 'vaultAddress', args: [user.address, keyHash, salt] });
     assert.ok(vault.toLowerCase().endsWith('1111')); seen.push(vault);
 
@@ -57,10 +58,10 @@ for (const id of [196, 8453, 1]) {
     await wait(await w(bot).sendTransaction({ to: vault, value: 1n })); // and after it exists
 
     const deadline = BigInt((await pub.getBlock()).timestamp + 3600n);
-    const hashOf = (calls, d = deadline) => pub.readContract({ address: vault, abi: V.abi, functionName: 'orderHash', args: [calls, d] });
-    const run = async (calls, { walletKey = user, secret = mldsa.secretKey, blob = key, d = deadline, signed = calls, sigs } = {}) => {
-      const s = sigs ?? await sdk.signOrder(await hashOf(signed, d), walletKey, secret);
-      return { args: [calls, d, s.walletSignature, blob, s.signature], sigs: s };
+    const hashOf = (calls, d = deadline, fee = 0n) => pub.readContract({ address: vault, abi: V.abi, functionName: 'orderHash', args: [calls, d, fee] });
+    const run = async (calls, { walletKey = user, secret = mldsa.secretKey, blob = key, d = deadline, signed = calls, sigs, fee = 0n, signedFee = fee } = {}) => {
+      const s = sigs ?? await sdk.signOrder(await hashOf(signed, d, signedFee), walletKey, secret);
+      return { args: [calls, d, fee, s.walletSignature, blob, s.signature], sigs: s };
     };
     const call = (args) => ({ address: vault, abi: V.abi, functionName: 'execute', args });
     const send = async (calls, o) => { const { args, sigs } = await run(calls, o); await pub.simulateContract({ account: bot, ...call(args) }); return { r: await wait(await w(bot).writeContract({ ...call(args), gas: 4_000_000n })), sigs }; };
@@ -92,6 +93,13 @@ for (const id of [196, 8453, 1]) {
     await wait(await w(bot).writeContract({ address: nft, abi: N.abi, functionName: 'safeMint', args: [vault, 1n] }));
     await send([{ to: nft, value: 0n, data: encodeFunctionData({ abi: N.abi, functionName: 'transferFrom', args: [vault, user.address, 1n] }) }]);
     assert.equal(await pub.readContract({ address: nft, abi: N.abi, functionName: 'ownerOf', args: [1n] }), user.address);
+    // The fee goes to whoever sends the order, only as signed.
+    await refused(/signature/, sdk.sendNative(user.address, 1n), { fee: 10n ** 16n, signedFee: 10n ** 15n });
+    await refused(/fee/, sdk.sendNative(user.address, 1n), { fee: 10n ** 20n });
+    const [had, gas] = [await pub.getBalance({ address: vault }), await pub.getBalance({ address: bot.address })];
+    const paid = await send(sdk.sendNative(user.address, 1n), { fee: 10n ** 16n });
+    assert.equal(had - (await pub.getBalance({ address: vault })), 1n + 10n ** 16n);
+    assert.equal((await pub.getBalance({ address: bot.address })) - gas, 10n ** 16n - paid.r.gasUsed * paid.r.effectiveGasPrice);
     console.log(`chain ${id}: PASS. gas: chain setup ${setup}, create ${created.gasUsed}, one order ${first.r.gasUsed}, native bridge ${native.r.gasUsed}`);
   } finally { p.kill(); }
 }

@@ -2,7 +2,7 @@
 
 A self-custody gate to Solana DeFi, owned by you. Every action needs two keys that stay on your device, one of them post-quantum (ML-DSA-44).
 
-**Status: experiment. The three programs are deployed on Solana mainnet (31 December 2026), not audited. Test vaults have run orders, a swap and one perps round trip on mainnet. Do not send funds you can not afford to lose.**
+**Status: experiment. The three programs are deployed on Solana mainnet (31 December 2026), not audited. Test vaults have run orders, a swap and a perps long and short on mainnet. Do not send funds you can not afford to lose.** The EVM vault is deployed on X Layer mainnet, see [`evm/`](evm/README.md).
 
 | Program | Mainnet address |
 |---|---|
@@ -19,6 +19,8 @@ All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5
 **Enforced buy and first swap** (31 December 2026): after the executor upgrade, a third test vault [bought its BBLX while opening](https://solscan.io/tx/2kYGzJkU5HhhnS9HTBaoUBhHbujgxjju4FRrFwWQ2qW11ywxnPBirwhQFGraYwwq5jfR6JszeWTvnV41USwoU8eH), with the program checking the price. It then [swapped 0.005 SOL from the vault to 0.306 USDC](https://solscan.io/tx/5kibLPNJ1JomkyBKtPLkPJBiwxBYsHcpYNm9Gca8KuvexmNxg4ThT9rFgoGv6SAJYUgRd4Q97MP8mWiWXs5cvXBN) through Jupiter with one ML-DSA signed order: signed floors checked, 69 BBLX burned.
 
 **First perps round trip** (31 December 2026): the same vault shorted SOL on Jupiter Perps, size $12 on $10.50 of USDC. It [asked to open](https://solscan.io/tx/cZVgQ9qtvUy5z92zB9CCSf6YtVg9mGLWdJDcuDNXjya21PZ2cpc3v6jqdNnhCHP5wqeLHNgS4BRdDTYarvX4qJu), Jupiter's keeper [filled it](https://solscan.io/tx/PTRjTnRQptGMnSUBvmoc3XrVr9RdJkpsuab7VWsrwZT1MBpnpEGP29vUSu21NXmtDYArJMK2TCbxhzTJU2asrVD) at $61.46, the vault [asked to close](https://solscan.io/tx/avAf8i52FaVSSEfyM3ah3WeS2aVZKypNWHynswFyzZWa88En2uUuR3DRgNL7Py5vccnNPPY9VxQKfw3YsFJwjym) and the keeper [closed it](https://solscan.io/tx/5JFYCsYpjes6yAKgqUMhcg5P6AprhTGa5b3a2e3CZuWQBafzCb6NHZCXwWyNKe6FNDQAMp17KYdmhcbxRsRQfv45), about a minute after the open. About $10.48 came back to the vault. Both requests were ML-DSA signed and burned 69 BBLX each. No program change was needed. Jupiter's keeper and price feed are Jupiter's own, and liquidation needs no signature.
+
+**First long** (31 December 2026): the same vault went long SOL, size $12 on $10.50 of USDC, at $62.40, and closed it. The vault [asked to open](https://solscan.io/tx/5TvbZ9bNHhWE7gRuAkRrG2XMtSX4yC7PQoXK74hCEenQC1E7aydboeepaRRcXkc8foaEKgG9Q53giVDKeTPFPTFV) and [asked to close](https://solscan.io/tx/3epUQMPiTbR94ZbsWsdft5UTACGpdmfAVzZsECmdTt1UiQpb4iyUS55LJFWg4CBQHQ82UA3ySNtymVC4mif7niXF), both ML-DSA signed, and Jupiter's keeper [filled the open](https://solscan.io/tx/5AthJoBZ2YapzYLPu35WSaNb2Swcc4XM6Kr7KHUv4kyxHp2kUuEM4HAWwN9Duo4FhmBUqXaGuSo6kRV159PaCbHK) and [the close](https://solscan.io/tx/2xAsTQQaUk8u24ZdjCMz8nj9Lsy1h1CJxQTMSSHppcZtYBjdHgzRpAXauR8r5Evh5wZRt47z9byvAg7p3g8ouJ7f). The vault's USDC went from 10.78 to 10.74, and it also paid a little SOL and 138 BBLX.
 
 ## BBLX is at the core
 
@@ -37,7 +39,7 @@ This is what has run on mainnet with test vaults and what has not. There is no a
 **First**
 1. Mainnet deploy (done: programs deployed, test orders run)
 2. Swaps (first one run on mainnet with a test vault)
-3. Perps (one short opened and closed on Jupiter Perps on mainnet; Percolator tested locally, own market later)
+3. Perps (a short and a long opened and closed on Jupiter Perps on mainnet; Percolator tested locally, own market later)
 4. Bridge from X Layer into the vault, starting with USDC
 
 **Later**
@@ -114,7 +116,7 @@ Routes through BisonFi and ZeroFi failed in the copy, and failed the same way fr
 
 Native SOL: the executor wraps it before the swap and unwraps it after, in the same transaction and as part of the signed action. SOL to USDC, USDC to SOL and SOL to BONK ran this way on a mainnet copy, and the unit tests cover a changed wrap amount, a skipped unwrap and a wrong wrapped-SOL account.
 
-Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), a long or a liquidation on Jupiter Perps, a request the keeper turns down, or Percolator on a live network. On mainnet one swap pair (SOL to USDC) has run; the other pairs above ran on the copy only.
+Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), a liquidation on Jupiter Perps, a request the keeper turns down, or Percolator on a live network. On mainnet one swap pair (SOL to USDC) has run; the other pairs above ran on the copy only.
 
 ## Relayer
 
@@ -124,9 +126,28 @@ Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), a long or a l
 RPC_URL=<rpc> LEAN_ID=<gate> EXECUTOR_ID=<executor> SCRATCH=<account> RELAYER_KEY=relayer.json node relayer/relayer.mjs
 ```
 
+## Open relay yard
+
+Every order has two ways to run, and the owner picks per order.
+
+- **Run it myself:** the setup address approves and executes, usually in one transaction. No service fee. The order's fee only pays back the rent of a new token account.
+- **Post to the yard:** the owner approves on chain (good for about 10 minutes) and posts the order as a memo on Solana Edgenet. Anyone can carry it out and is paid the fee signed in it (0.001 SOL plus account rent). The post holds no key and no signature: the executor runs only the instruction the approval names, so a changed post does nothing. If nobody takes it, the owner can run it, or it expires.
+
+The relayer also watches the yard (`relayer/watch.mjs`). To run your own, start the relayer with your RPC and key, plus `GUARD_ID`, `BURN_MINT`, and `WAIT=0` to take orders at once. Programs are unchanged for this. Tested in LiteSVM with a stand-in yard, not yet on Edgenet or a live network.
+
+## Bridge
+
+A perps long paid with USDC from an X Layer vault, on mainnet (31 December 2026), run from the terminal: 15 USDC [left the Solana vault](https://solscan.io/tx/57dbRJkFwMo36KnDWdPjwX4h3N1risK4cECPH915YyeT2yTTrYGHcrszkDuybrsV6DZt75xPrKfsEp3CbSax8uBK), [arrived on X Layer](https://www.oklink.com/xlayer/tx/0xb7e2d978973c035901631dc2ae7640301b66ab72eb4911d296122217e530945f), was [bridged back](https://www.oklink.com/xlayer/tx/0x62e8cf84fc772f336e0db1130d715abced62d492446cb12f80e504a227b90b99) and [arrived on Solana](https://solscan.io/tx/5YoCMf1DZek4MJStDsFLfTqNAw3jrgUXpn7WDfT7TcprqmFNKdgkkk9ccRBz9fx66UEEjkxUERWyJtYaUKTP8fgV) as 14.839449. The vault then [asked to open](https://solscan.io/tx/19ykecr94hDRazCevBX3qF9YLUgLyB7J5goPVyKNmeP339j3RLVrjUaMuiJ8PArvmc25mJqiad8bhUoVFi1JTCS) a $12 long on $10.50, Jupiter [filled it](https://solscan.io/tx/3KufK1BSvNNXSnFva9UnxynQWkgeys2nNfXQkiWnevqW37QUMWSFVVMVRp8WgCV7qd79hd5VrgYtH8UwjaFNdges), the vault [asked to close](https://solscan.io/tx/23ccXaogveKdfYPa2cf2b4jvWL3CCPRrSGgEAFU1rTGkTuas3RJ3DQ7fKJHXNB6WbCisP1JrwwULwXo9ip2xpfA1) and Jupiter [closed it](https://solscan.io/tx/5E6HXir5KtiuqTcZvnNxLDDTGQDq6P9uZcmNWR5QDCCQvpbmAUFCY4pkxtVG4sDjCeXmMHGCiLkYoYHYmjEqdueK).
+
+First USDC bridge round trip on mainnet (31 December 2026): 1 USDC left the Solana vault ([burn](https://solscan.io/tx/2Hpc1HDb5m8UBxJhStTJ2TQA3NFmyNC3Abr5TLhkrpqhhmEoSuGooNa8kEJuAQyCgYAd95ZRS9hfYrCpog72To6)), 0.949389 [arrived](https://www.oklink.com/xlayer/tx/0xfa1cfed922f6e6cbbb06860851a149164c55bca312992f36857f6f48aeee9fba) in an X Layer vault, and [sent back](https://www.oklink.com/xlayer/tx/0x92fb03327ff8bec88b819969387d459a243fb03597369e1997dd53c18685ed5d), 0.852603 [arrived](https://solscan.io/tx/5Ei7bLDBVSw3btqXSVqGEwjxRJ2wtobGTh8PE19KcBB8vLRfDkqphg1KYhkdPxWucnk5fgUBMhEmF4VCCdY7yMAo) in the Solana vault. The difference is Circle's fees.
+
+**Solana to X Layer** (`sdk/cctp.mjs`): the vault burns USDC through Circle CCTP V2 in one approved order, and Circle's Forwarding Service mints it to your EVM address. It runs yourself or from the yard, and the programs need no change. The vault pays about 0.0015 to 0.004 SOL rent for Circle's message account, which Circle lets the payer take back after 5 days (not built yet), plus 69 BBLX like any order. Tested in LiteSVM against Circle's CCTP programs built from source, and run on mainnet once, self-run (the yard path has not moved USDC on mainnet).
+
+**X Layer to Solana**: see [`evm/`](evm/README.md).
+
 ## Vault engine
 
-`sdk/vault3.mjs` is what an app drives: both keys from the same 24 words, opening a vault (with its BBLX buy), sending SOL and tokens, swapping and closing. Opening costs the vault key about 0.075 SOL in the local test, most of it rent and the 0.02 SOL BBLX buy. A swap stays in the vault, and SOL left on the setup address can be taken back (`sweep`). `sdk/rpc.mjs` reads the chain over JSON-RPC. `node tools/build-web.mjs` bundles the engine for the browser into `web/bloxvault3.js`, which the Brainblox app vendors. Opening, sending, swapping, sweeping and closing are tested in LiteSVM with a stand-in for Jupiter (`tests/vault3.test.mjs`).
+`sdk/vault3.mjs` is what an app drives: both keys from the same 24 words, opening a vault (with its BBLX buy), sending SOL and tokens, swapping and closing, run by the owner or through the yard (`sdk/yard.mjs`). Opening costs the vault key about 0.075 SOL in the local test, most of it rent and the 0.02 SOL BBLX buy. A swap stays in the vault, and SOL left on the setup address can be taken back (`sweep`). `sdk/rpc.mjs` reads the chain over JSON-RPC. `node tools/build-web.mjs` bundles the engine for the browser into `web/bloxvault3.js` and the EVM client (`evm/browser.mjs`) into `web/bloxvault-evm.js`, both vendored by the Brainblox app. `sdk/perps.mjs` builds Jupiter Perps requests (long or short SOL, 1.1x to 5x, at least 10 USDC) and the engine sends them as ordinary orders; Jupiter's keeper fills or refuses each one in a later transaction. Long and short are tested on a local copy of mainnet with a stand-in keeper, and both have run on mainnet with Jupiter's keeper. Opening, sending, swapping, sweeping and closing are tested in LiteSVM with a stand-in for Jupiter (`tests/vault3.test.mjs`).
 
 ## Build and test
 

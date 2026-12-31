@@ -1,6 +1,6 @@
 // Client side: the ML-DSA-44 key in the form the verifier reads, orders, and bridge calls.
 import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
-import { concat, encodeFunctionData, keccak256, pad, parseAbi, toHex, getContractAddress, encodeAbiParameters } from 'viem';
+import { concat, encodeFunctionData, hexToBytes, keccak256, pad, parseAbi, toHex, getContractAddress, encodeAbiParameters } from 'viem';
 
 export const MESSENGER = '0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d'; // Circle TokenMessengerV2
 export const USDC = {
@@ -16,8 +16,8 @@ export const initCodeFor = (runtime) => concat([`0x61${((runtime.length - 2) / 2
 export const keyBlob = (publicKey) => toHex(publicKey);
 
 // Find a salt that gives an address ending 1111.
-export function mine(factory, vaultBytecode, verifier, wallet, keyHash, ending = '1111') {
-  const code = keccak256(concat([vaultBytecode, encodeAbiParameters([{ type: 'address' }, { type: 'address' }, { type: 'bytes32' }], [verifier, wallet, keyHash])]));
+export function mine(factory, proxyBytecode, wallet, keyHash, ending = '1111') {
+  const code = keccak256(concat([proxyBytecode, encodeAbiParameters([{ type: 'address' }, { type: 'bytes32' }], [wallet, keyHash])]));
   for (let n = 0n; ; n++) {
     const salt = pad(toHex(n));
     const hash = keccak256(concat(['0xff', factory, salt, code]));
@@ -28,7 +28,7 @@ export function mine(factory, vaultBytecode, verifier, wallet, keyHash, ending =
 export async function signOrder(hash, walletAccount, mldsaSecretKey) {
   return {
     walletSignature: await walletAccount.signMessage({ message: { raw: hash } }),
-    signature: toHex(ml_dsa44.sign(Buffer.from(hash.slice(2), 'hex'), mldsaSecretKey)),
+    signature: toHex(ml_dsa44.sign(hexToBytes(hash), mldsaSecretKey)),
   };
 }
 

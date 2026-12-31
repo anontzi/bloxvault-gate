@@ -1,5 +1,6 @@
 // The vault a page or a script drives: keys from the 24 words, opening, sending, swapping and closing.
-// Everything on chain goes through `chain` (an RPC), orders through `relay` (POST /tx), swap routes through `quote`.
+// Everything on chain goes through `chain` (an RPC) and swap routes through `quote`. An order is either run by the
+// owner (`self`) or posted to the open relay `yard`, where anyone can run it.
 import {
   address, pipe, createKeyPairSignerFromPrivateKeyBytes, createTransactionMessage, setTransactionMessageFeePayerSigner,
   setTransactionMessageLifetimeUsingBlockhash, setTransactionMessageConfig, appendTransactionMessageInstructions,
@@ -7,10 +8,15 @@ import {
 } from '@solana/kit'
 import { sha256 } from '@noble/hashes/sha2.js'
 import * as gate from './index.mjs'
-import { relayedTransaction, relayerSigner, createAtaIx } from './client.mjs'
+import { encodePost, decodePost, executionOf } from './yard.mjs'
+import { createAtaIx } from './client.mjs'
+import { bridgeAction, EVENT_LEN, USDC_MINT } from './cctp.mjs'
+import { perpsRequest, readPosition, MIN_COLLATERAL, MAX_LEVERAGE, RENT_ROOM } from './perps.mjs'
 
 export const TOKEN_2022_PROGRAM = address('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
-export const ORDER_FEE = 1_000_000n          // paid to the relayer from the vault, plus the rent of any account it creates
+export const ORDER_FEE = 1_000_000n          // a yard order pays this to whoever runs it, plus the rent of any account created
+export const YARD_SLOTS = 1500n              // how long a posted order stays good (about 10 minutes)
+export const SETUP_MIN = 1_000_000n          // SOL the setup address needs to send an approval (it stays rent exempt)
 export const SLIPPAGE_BPS = 100
 const BURN = 69n, VALID_SLOTS = 150n, MAX_TX = 4096
 const enc = getAddressEncoder()
@@ -28,11 +34,10 @@ export async function keysFromSeed(seed) {
 export const ataOf = async (owner, mint, tokenProgram) =>
   (await getProgramDerivedAddress({ programAddress: gate.ATA_PROGRAM, seeds: [enc.encode(owner), enc.encode(tokenProgram), enc.encode(mint)] }))[0]
 
-/** config = { network, lean, executor, guard, scratch, burnMint, pool, relayer }. */
-export function createVaultEngine({ config, chain, relay, quote, wait = () => Promise.resolve() }) {
+/** config = { network, lean, executor, guard, scratch, burnMint, pool }. `yard` = { post(seed, text), read() }. */
+export function createVaultEngine({ config, chain, quote, yard, wait = () => Promise.resolve() }) {
   const { lean, executor, guard, scratch, burnMint } = config
   const network = gate.NETWORK[config.network]
-  const relayer = relayerSigner(config.relayer)
 
   let mintInfo
   const mint = async m => {
@@ -71,16 +76,16 @@ export function createVaultEngine({ config, chain, relay, quote, wait = () => Pr
   }
 
   // ---- transactions the vault key pays for itself (setting up and closing) ----
-  async function own(keys, instructions, { cu = 1_400_000 } = {}) {
+  async function signed(keys, instructions, cu = 1_400_000) {
     const blockhash = await chain.blockhash()
-    const signed = await signTransactionMessageWithSigners(pipe(
+    return getBase64EncodedWireTransaction(await signTransactionMessageWithSigners(pipe(
       createTransactionMessage({ version: 1 }),
       m => setTransactionMessageFeePayerSigner(keys.vaultKey, m),
       m => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
       m => setTransactionMessageConfig({ computeUnitLimit: cu, loadedAccountsDataSizeLimit: 40 * 1024 * 1024 }, m),
-      m => appendTransactionMessageInstructions(instructions, m)))
-    await chain.send(getBase64EncodedWireTransaction(signed))
+      m => appendTransactionMessageInstructions(instructions, m))))
   }
+  const own = async (keys, instructions, { cu } = {}) => chain.send(await signed(keys, instructions, cu))
 
   /** SOL the vault key needs before a new vault can be opened. */
   async function openCost() {
@@ -130,7 +135,7 @@ export function createVaultEngine({ config, chain, relay, quote, wait = () => Pr
     return find(keys)
   }
 
-  // ---- orders: approved with ML-DSA, signed by the vault key, carried out and paid through the relayer ----
+  // ---- orders: approved with ML-DSA and the vault key, then run by the owner or by anyone from the yard ----
   async function newAccounts(create) {
     let rent = 0n
     const missing = []
@@ -140,49 +145,107 @@ export function createVaultEngine({ config, chain, relay, quote, wait = () => Pr
       rent += await chain.rent(c.tokenProgram === TOKEN_2022_PROGRAM ? 300 : 165)
       missing.push({ ...c, account: a })
     }
-    return { fee: ORDER_FEE + rent, missing }
+    return { rent, missing }
   }
 
-  async function order(keys, action, { create = [] } = {}) {
+  /** The fee an order signs. Run by yourself it only pays back the rent you front; from the yard it also pays the runner. */
+  const feeFor = (mode, rent) => mode === 'self' ? rent : ORDER_FEE + rent
+
+  async function setupCheck(keys, extra = 0n) {
+    const have = await lamportsOf(keys.vaultKey.address), need = SETUP_MIN + extra
+    if (have < need) throw Object.assign(new Error('your setup address needs a little more SOL'), { need, have, address: keys.vaultKey.address })
+  }
+
+  async function approved(keys, vault, action, fee, expiry) {
+    const digest = gate.orderHash({ network, lean, state: vault.state, nonce: vault.nonce, expiry, fee, action })
+    return gate.approveIx({ lean, scratch, state: vault.state, vaultKey: keys.vaultKey, expiry, fee, action, signature: gate.signOrder(digest, keys.mldsa.secretKey) })
+  }
+
+  /** Carry an approved order out yourself: the setup address pays the network fee and gets the order's fee. */
+  async function runSelf(keys, post, first = []) {
+    const burn = await burnToken()
+    const run = await executionOf({ post, payer: keys.vaultKey, executor, guard, burn, chain })
+    if (first.length) {
+      // One transaction when it fits, else the approval goes first.
+      const both = await signed(keys, [...first, ...run]).catch(() => null)
+      if (both && atob(both).length <= MAX_TX) return chain.send(both)
+      await own(keys, first); await wait()
+    }
+    return own(keys, run)
+  }
+
+  /** `mode` 'self': approve and run now. `mode` 'yard': approve, then post it for anyone to run. */
+  async function order(keys, action, { create = [], mode = 'yard', extra } = {}) {
     const vault = await find(keys)
     if (vault.status !== 'open') throw new Error('open the vault first')
-    const { state, authority, done } = vault
     const burn = await burnToken()
-    const account = await ataOf(authority, burn.mint, burn.tokenProgram)
+    const account = await ataOf(vault.authority, burn.mint, burn.tokenProgram)
     if ((await tokens(account) ?? 0n) < BURN * 10n ** BigInt(burn.decimals)) throw new Error('the vault needs 69 BBLX for this order: send BBLX to it first')
-    const { fee, missing } = await newAccounts(create)
-    const made = missing.map(c => createAtaIx({ payer: relayer, ...c }))
-    const expiry = await chain.slot() + VALID_SLOTS
-    const digest = gate.orderHash({ network, lean, state, nonce: vault.nonce, expiry, fee, action })
-    const approve = gate.approveIx({ lean, scratch, state, vaultKey: keys.vaultKey, expiry, fee, action, signature: gate.signOrder(digest, keys.mldsa.secretKey) })
-    const execute = gate.executeIx({ executor, relayer, state, done, authority, action, burn: { ...burn, account } })
-    const wrap = async instructions => relayedTransaction({ relayer, blockhash: await chain.blockhash(), instructions, computeUnits: 1_400_000, large: true })
-    let both
-    try { both = await wrap([approve, ...made, execute]) } catch (e) { if (!/size|large|exceed/i.test(e.message)) throw e }
-    if (both && atob(both).length <= MAX_TX) return { ...await relay(both), fee }
-    // Too large for one transaction: the vault key pays for the approval, the relayer carries it out.
+    const { rent } = await newAccounts(create)
+    const fee = feeFor(mode, rent)
+    await setupCheck(keys, mode === 'self' ? rent : 0n)
+    const expiry = await chain.slot() + (mode === 'self' ? VALID_SLOTS : YARD_SLOTS)
+    // The approval takes the next order number; the post and the program's `done` account speak of that one.
+    const number = vault.nonce + 1n
+    const text = encodePost({ network: config.network, state: vault.state, nonce: number, expiry, fee, action, create, extra })
+    const approve = await approved(keys, vault, action, fee, expiry)
+    if (mode === 'self') return { signature: await runSelf(keys, decodePost(text), [approve]), fee }
     await own(keys, [approve])
-    await wait()
-    return { ...await relay(await wrap([...made, execute])), fee }
+    const pending = { nonce: number, expiry, fee, post: text }
+    try { return { ...pending, yardTx: await yard.post(keys.seed, text) } }
+    catch (e) { throw Object.assign(new Error('approved, but the yard did not take it: ' + e.message), { pending }) }
   }
+
+  /** Where a posted order stands: 'done' (it ran), 'replaced' (a newer approval took its place), 'expired' or 'waiting'. */
+  async function status(keys, pending) {
+    const vault = await find(keys)
+    if (vault.status !== 'open') return 'done'
+    const record = await chain.account(vault.done)
+    if (u64le(record.data, 0) >= BigInt(pending.nonce)) return 'done'
+    if (vault.nonce > BigInt(pending.nonce)) return 'replaced'
+    return await chain.slot() > BigInt(pending.expiry) ? 'expired' : 'waiting'
+  }
+  /** Post the same approved order again (when the yard did not take it). */
+  const repost = (keys, pending) => yard.post(keys.seed, pending.post)
+  /** Nobody ran it yet: run it yourself. */
+  const runPosted = async (keys, pending) => ({ signature: await runSelf(keys, decodePost(pending.post)) })
 
   const authoritySigner = (authority, writable) => ({ address: authority, signer: true, writable })
 
-  async function sendSol(keys, to, amount) {
+  async function sendSol(keys, to, amount, mode) {
     const { authority } = await find(keys)
     const data = new Uint8Array(12), v = new DataView(data.buffer)
     v.setUint32(0, 2, true); v.setBigUint64(4, amount, true)
-    return order(keys, { program: gate.SYSTEM_PROGRAM, data, accounts: [authoritySigner(authority, true), { address: address(to), writable: true }] })
+    return order(keys, { program: gate.SYSTEM_PROGRAM, data, accounts: [authoritySigner(authority, true), { address: address(to), writable: true }] }, { mode })
   }
 
-  async function sendToken(keys, tokenMint, to, amount) {
+  async function sendToken(keys, tokenMint, to, amount, mode) {
     const { authority } = await find(keys)
     const m = await mint(tokenMint)
     const from = await ataOf(authority, m.mint, m.tokenProgram), dest = await ataOf(address(to), m.mint, m.tokenProgram)
     const data = new Uint8Array(10), v = new DataView(data.buffer)
     data[0] = 12; v.setBigUint64(1, amount, true); data[9] = m.decimals   // TransferChecked
     return order(keys, { program: m.tokenProgram, data, accounts: [{ address: from, writable: true }, { address: m.mint }, { address: dest, writable: true }, authoritySigner(authority, false)] },
-      { create: [{ owner: address(to), mint: m.mint, tokenProgram: m.tokenProgram }] })
+      { mode, create: [{ owner: address(to), mint: m.mint, tokenProgram: m.tokenProgram }] })
+  }
+
+  /** What a bridge order costs the vault in SOL: the fee it signs, and the rent of Circle's message account. */
+  async function bridgeCost(mode = 'yard') {
+    return { fee: feeFor(mode, 0n), rent: await chain.rent(EVENT_LEN) }
+  }
+
+  /** Send the vault's USDC to `evm` on another chain. `maxFee` is in USDC units, from Circle's quote (see cctp.mjs). */
+  async function bridge(keys, { domain, evm, amount, maxFee }, mode) {
+    const vault = await find(keys)
+    if (vault.status !== 'open') throw new Error('open the vault first')
+    const mint = address(config.usdcMint ?? USDC_MINT[config.network])
+    if (amount <= maxFee) throw new Error('the amount must be more than the bridge fee')
+    if ((await tokens(await ataOf(vault.authority, mint, gate.TOKEN_PROGRAM)) ?? 0n) < amount) throw new Error('the vault does not hold that much USDC')
+    const { fee, rent } = await bridgeCost(mode), have = await lamportsOf(vault.authority), left = have - fee - rent
+    // A Solana account keeps at least its rent minimum, or nothing at all.
+    if (left < 0n || left > 0n && left < await chain.rent(0)) throw Object.assign(new Error('the vault needs a little SOL for this bridge'), { need: fee + rent + await chain.rent(0), have, address: vault.authority })
+    const { action, seed } = await bridgeAction({ authority: vault.authority, mint, domain, evm, amount, maxFee })
+    return order(keys, action, { mode, extra: seed })
   }
 
   /** A price for swapping `amount` of `from` into `to` inside the vault. `gate.WSOL` stands for SOL. */
@@ -201,20 +264,20 @@ export function createVaultEngine({ config, chain, relay, quote, wait = () => Pr
     return Promise.all(list.map(async m => ({ owner: authority, mint: address(m), tokenProgram: (await mint(m)).tokenProgram })))
   }
 
-  /** What an order will sign as its fee. Send SOL: ORDER_FEE. */
-  async function sendTokenFee(tokenMint, to) {
+  /** The fee a token send will sign, run from the yard or by yourself. */
+  async function sendTokenFee(tokenMint, to, mode = 'yard') {
     const m = await mint(tokenMint)
-    return (await newAccounts([{ owner: address(to), mint: m.mint, tokenProgram: m.tokenProgram }])).fee
+    return feeFor(mode, (await newAccounts([{ owner: address(to), mint: m.mint, tokenProgram: m.tokenProgram }])).rent)
   }
   /** `back` is the rent of the passing wrapped SOL account: it returns to the vault in the same order. */
-  async function swapFee(keys, from, to) {
+  async function swapFee(keys, from, to, mode = 'yard') {
     const { authority } = await find(keys)
-    const { fee, missing } = await newAccounts(await swapAccounts(authority, from, to))
-    return { fee, back: missing.some(c => c.mint === gate.WSOL) ? await chain.rent(165) : 0n }
+    const { rent, missing } = await newAccounts(await swapAccounts(authority, from, to))
+    return { fee: feeFor(mode, rent), back: missing.some(c => c.mint === gate.WSOL) ? await chain.rent(165) : 0n }
   }
 
   /** Swap at a price from `price`. The order refuses to leave the vault with less than the shown minimum. */
-  async function swap(keys, q) {
+  async function swap(keys, q, mode) {
     const { authority } = await find(keys)
     const from = await mint(q.from), to = await mint(q.to), burn = await burnToken()
     const create = await swapAccounts(authority, q.from, q.to)
@@ -235,8 +298,49 @@ export function createVaultEngine({ config, chain, relay, quote, wait = () => Pr
     if (!solOut && inRoute(outAccount)) floors.push({ account: outAccount, atLeast: (await tokens(outAccount) ?? 0n) + q.min - burned(to.mint) })
     if (!solIn && inRoute(inAccount)) floors.push({ account: inAccount, atLeast: (await tokens(inAccount) ?? 0n) - q.amount - burned(from.mint) })
     if (floors.length) action.floors = floors
-    return order(keys, action, { create })
+    return order(keys, action, { create, mode })
   }
+
+  // ---- Jupiter Perps, SOL market ----
+  const usdcMint = () => address(config.usdcMint ?? USDC_MINT[config.network])
+
+  /** SOL price in USDC (6 decimals), and both positions of this vault. */
+  async function perps(keys) {
+    const { authority } = await find(keys)
+    const [quoted, long, short] = await Promise.all([price(keys, gate.WSOL, usdcMint(), 100_000_000n),
+      readPosition(chain, authority, 'long'), readPosition(chain, authority, 'short')])
+    return { price: quoted.out * 10n, long, short, usdc: await tokens(await ataOf(authority, usdcMint(), gate.TOKEN_PROGRAM)) ?? 0n }
+  }
+
+  /** What a request needs in the vault's SOL: the fee it signs and the room for Jupiter's accounts. */
+  async function perpsCost(mode = 'yard') {
+    const fee = feeFor(mode, 0n)
+    return { fee, rent: RENT_ROOM, need: fee + RENT_ROOM + await chain.rent(0) }
+  }
+
+  async function perpsOrder(keys, change, { side, collateral, size }, mode) {
+    const vault = await find(keys)
+    if (vault.status !== 'open') throw new Error('open the vault first')
+    const mint = usdcMint(), now = await perps(keys)
+    if (change === 'open') {
+      if (now[side].size) throw new Error(`a ${side} is already open: close it first`)
+      if (collateral < MIN_COLLATERAL) throw new Error('Jupiter needs at least 10 USDC to open a position')
+      if (size < collateral * 11n / 10n || size > collateral * BigInt(MAX_LEVERAGE)) throw new Error(`leverage is 1.1x to ${MAX_LEVERAGE}x`)
+      if (now.usdc < collateral) throw new Error('the vault does not hold that much USDC')
+    } else if (!now[side].size) throw new Error(`there is no open ${side}`)
+    const { fee, need } = await perpsCost(mode), sol = await lamportsOf(vault.authority)
+    if (sol < need) throw Object.assign(new Error('the vault needs a little SOL for this order'), { need, have: sol, address: vault.authority })
+    const r = await perpsRequest(change, { authority: vault.authority, side, mint, collateral, size, price: now.price })
+    r.action.floors = [{ account: r.funds, atLeast: change === 'open' ? now.usdc - collateral : now.usdc }, { account: vault.authority, atLeast: sol - RENT_ROOM - fee }]
+    r.action.guard = guard
+    // A close pays out to this token account, so it has to exist.
+    const create = change === 'close' ? [{ owner: vault.authority, mint, tokenProgram: gate.TOKEN_PROGRAM }] : []
+    return { ...await order(keys, r.action, { create, mode }), request: r.request }
+  }
+  const perpOpen = (keys, o, mode) => perpsOrder(keys, 'open', o, mode)
+  const perpClose = (keys, o, mode) => perpsOrder(keys, 'close', o, mode)
+  /** True while Jupiter's keeper has not filled or refused the request. */
+  const perpPending = async request => !!(await chain.account(request))
 
   /** Close an emptied vault: its rent goes back to the vault key. */
   async function close(keys) {
@@ -263,5 +367,5 @@ export function createVaultEngine({ config, chain, relay, quote, wait = () => Pr
     return amount
   }
 
-  return { find, holdings, openCost, open, order, sendSol, sendToken, price, swap, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint }
+  return { find, hasAccount: async a => !!(await chain.account(a)), holdings, openCost, open, order, status, repost, runPosted, sendSol, sendToken, price, swap, bridge, bridgeCost, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint , perps, perpsCost, perpOpen, perpClose, perpPending}
 }

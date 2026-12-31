@@ -5,6 +5,8 @@
 //
 // Env: RELAYER_KEY (path to a 64-byte keypair JSON) or RELAYER_KEY_JSON (the JSON array as text); PORT (8788);
 //      MIN_FEE (lamports an order must pay above the relayer's cost, default 100000); JUPITER_API_KEY (optional).
+//      Yard: YARD_WATCH=0 turns it off. To watch it set GUARD_ID, BURN_MINT and NETWORK (mainnet or devnet);
+//      WAIT (seconds before taking a posted order, default 30); YARD_URL (the Edgenet RPC).
 //      SCRATCH is a 14,584-byte account owned by the gate program; one serves every vault.
 // HTTP: GET /health · POST /tx {tx} (base64 v1 transaction, see sdk/client.mjs) · POST /rpc (reads and your own
 //       signed transaction) · GET /quote (Jupiter's build answer).
@@ -12,6 +14,8 @@ import http from 'node:http'
 import { readFileSync } from 'node:fs'
 import { createSolanaRpc, createKeyPairSignerFromBytes, getTransactionDecoder, getSignatureFromTransaction, getBase64Encoder } from '@solana/kit'
 import { makeRelayer, Refused } from './core.mjs'
+import { makeWatcher } from './watch.mjs'
+import { edgenetYard, EDGENET } from '../sdk/yard.mjs'
 
 const env = process.env
 const need = k => env[k] || (console.error(`set ${k}`), process.exit(1))
@@ -28,6 +32,8 @@ const chain = {
     return value && { data: new Uint8Array(Buffer.from(value.data[0], 'base64')), owner: value.owner, lamports: value.lamports }
   },
   rent: size => rpc.getMinimumBalanceForRentExemption(BigInt(size)).send(),
+  slot: () => rpc.getSlot({ commitment: 'confirmed' }).send(),
+  blockhash: async () => (await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send()).value,
   async simulate(wire) {
     const { value } = await rpc.simulateTransaction(wire, { encoding: 'base64', sigVerify: true }).send()
     return value.err ? { ok: false, why: `${json(value.err)}\n${(value.logs || []).slice(-6).join('\n')}` } : { ok: true }
@@ -53,6 +59,13 @@ const QUOTE_KEYS = ['inputMint', 'outputMint', 'amount', 'taker', 'slippageBps',
 // One transaction at a time, so two orders of one vault never race.
 let queue = Promise.resolve()
 const serial = fn => (queue = queue.then(fn, fn))
+
+if (env.YARD_WATCH !== '0') {
+  const pass = makeWatcher({ yard: edgenetYard({ url: env.YARD_URL || EDGENET }), relayer: { relay: wire => serial(() => relayer.relay(wire)) }, chain, signer,
+    network: env.NETWORK || 'mainnet', lean, executor, guard: need('GUARD_ID'), burnMint: need('BURN_MINT'), wait: Number(env.WAIT || 30) })
+  const loop = () => pass().catch(e => console.error('yard watch:', e.message)).finally(() => setTimeout(loop, 5000))
+  loop()
+}
 
 http.createServer(async (req, res) => {
   const reply = (code, body) => {

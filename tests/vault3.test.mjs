@@ -7,13 +7,20 @@ import { generateKeyPairSigner, getProgramDerivedAddress, lamports, getAddressEn
 import * as gate from '../sdk/index.mjs'
 import { keysFromSeed, createVaultEngine, ataOf } from '../sdk/vault3.mjs'
 import { makeRelayer } from '../relayer/core.mjs'
+import { makeWatcher } from '../relayer/watch.mjs'
+import { decodePost, encodePost } from '../sdk/yard.mjs'
 import { giveBurnToken, BURN, ONE } from './burn.mjs'
 import { prepareOpen, BOUGHT } from './open.mjs'
 import { LEAN_TEST_ID as lean, GUARD_TEST_ID as guard, BURN_TEST_MINT } from './lean-id.mjs'
 
 const file = p => new URL(p, import.meta.url).pathname
 const SOL = 1_000_000_000n, enc = getAddressEncoder(), dec = getAddressDecoder()
-let svm, executor, engine, keys, relayerKey, prepared, TOKEN, poolAuth, poolSol, poolTok
+const posts = [], logs = []
+// The yard on Edgenet, stood in for by a list.
+const yard = { async post(seed, text) { posts.push({ tx: 'post' + posts.length, time: 0, text }); return 'post' + (posts.length - 1) }, async read() { return [...posts].reverse() } }
+/** Post to the yard, then let one watcher pass run it. */
+const viaYard = async order => { const p = await order; const ran = await watch(); assert.equal(ran.length, 1, logs.join('\n')); return p }
+let svm, watch, executor, engine, keys, relayerKey, prepared, TOKEN, poolAuth, poolSol, poolTok
 const RENT = 2_039_280n
 function putMint(a, decimals) {
   const d = new Uint8Array(82); d[44] = decimals; d[45] = 1
@@ -87,7 +94,8 @@ before(async () => {
     const { swap } = prepared
     return { outAmount: String(BOUGHT), otherAmountThreshold: String(BOUGHT), swapInstruction: { programId: gate.JUPITER, data: Buffer.from(swap.data).toString('base64'), accounts: swap.accounts.map(a => ({ pubkey: a.address, isSigner: !!a.signer, isWritable: !!a.writable })) } }
   }
-  engine = createVaultEngine({ config, chain, relay: relayer.relay, quote })
+  engine = createVaultEngine({ config, chain, quote, yard })
+  watch = makeWatcher({ yard, relayer, chain, signer: relayerKey, network: 'devnet', lean, executor, guard, burnMint: BURN_TEST_MINT, wait: 0, log: m => logs.push(m) })
   // The test pool and the accounts the stand-in swap names.
   const vault = await engine.find(keys)
   prepared = await prepareOpen(svm, { executor, state: vault.state, authority: vault.authority })
@@ -121,18 +129,54 @@ test('opening needs SOL on the vault key, then makes the vault and buys BBLX', a
   console.log(`  opening spent ${Number(SOL / 5n - bal(keys.vaultKey.address)) / 1e9} SOL of the vault key`)
 })
 
-test('send SOL and a token; the relayer is never out of pocket', async () => {
-  const vault = await engine.find(keys), before = bal(relayerKey.address)
+test('run it yourself: no relayer, and the fee for a new token account comes back to you', async () => {
+  const vault = await engine.find(keys), runner = bal(relayerKey.address), setup = bal(keys.vaultKey.address)
   svm.airdrop(vault.authority, lamports(SOL))
   const to = (await generateKeyPairSigner()).address
-  await engine.sendSol(keys, to, SOL / 4n)
-  assert.equal(bal(to), SOL / 4n)
-  await engine.sendToken(keys, BURN_TEST_MINT, to, 100n * ONE)
+  const r1 = await engine.sendSol(keys, to, SOL / 4n, 'self')
+  assert.deepEqual([bal(to), r1.fee], [SOL / 4n, 0n])
+  const r2 = await engine.sendToken(keys, BURN_TEST_MINT, to, 100n * ONE, 'self')
   const dest = await ataOf(to, BURN_TEST_MINT, gate.TOKEN_PROGRAM)
   seen.add(dest)
   assert.equal(new DataView(account(dest).data.buffer).getBigUint64(64, true), 100n * ONE)
-  assert.ok(bal(relayerKey.address) > before)
+  assert.ok(r2.fee > 0n)
+  assert.equal(bal(relayerKey.address), runner, 'nobody else was paid')
+  assert.ok(setup - bal(keys.vaultKey.address) <= 20_000n, 'the setup address only paid network fees')
   assert.equal((await engine.holdings(vault)).bblx, BOUGHT - 2n * BURN - 100n * ONE)
+})
+
+test('post to the yard: anyone runs it and is paid; a changed post does nothing', async () => {
+  const vault = await engine.find(keys), before = bal(relayerKey.address)
+  const to = (await generateKeyPairSigner()).address
+  const pending = await engine.sendSol(keys, to, SOL / 8n, 'yard')
+  assert.equal(await engine.status(keys, pending), 'waiting')
+  assert.equal(bal(to), 0n, 'nothing moves until someone runs it')
+  // Someone posts the same order with another destination: the chain refuses it.
+  const good = posts.at(-1).text, thief = (await generateKeyPairSigner()).address
+  posts.at(-1).text = good.replace(to, thief)
+  assert.equal((await watch()).length, 0)
+  assert.equal(bal(thief), 0n)
+  posts.at(-1).text = good
+  assert.equal((await watch()).length, 1, logs.join('\n'))
+  assert.equal(bal(to), SOL / 8n)
+  assert.ok(bal(relayerKey.address) > before)
+  assert.equal(await engine.status(keys, pending), 'done')
+  assert.equal((await watch()).length, 0, 'it runs once')
+  assert.equal((await engine.find(keys)).nonce, vault.nonce + 1n)
+})
+
+test('nobody takes it: run it yourself, or let it expire', async () => {
+  const to = (await generateKeyPairSigner()).address
+  const first = await engine.sendSol(keys, to, SOL / 100n, 'yard')
+  await engine.runPosted(keys, first)
+  assert.equal(bal(to), SOL / 100n)
+  assert.equal(await engine.status(keys, first), 'done')
+  const second = await engine.sendSol(keys, to, SOL / 100n, 'yard')
+  svm.warpToSlot(svm.getClock().slot + 2000n)
+  assert.equal(await engine.status(keys, second), 'expired')
+  assert.equal((await watch()).length, 0)
+  await assert.rejects(engine.runPosted(keys, second))
+  assert.equal(bal(to), SOL / 100n)
 })
 
 test('swap SOL into a token inside the vault and back again', async () => {
@@ -140,14 +184,14 @@ test('swap SOL into a token inside the vault and back again', async () => {
   const start = bal(vault.authority), bblx = (await engine.holdings(vault)).bblx
   const q = await engine.price(keys, gate.WSOL, TOKEN, SOL / 10n)
   const shown = await engine.swapFee(keys, gate.WSOL, TOKEN)
-  const r = await engine.swap(keys, q)
+  const r = await viaYard(engine.swap(keys, q, 'yard'))
   assert.equal(shown.fee, r.fee)
   const account = await ataOf(vault.authority, TOKEN, gate.TOKEN_PROGRAM)
   seen.add(account)
   assert.deepEqual((await engine.holdings(vault)).tokens.map(t => [t.mint, t.amount]), [[TOKEN, SOL / 100n]])
   assert.equal(start - bal(vault.authority), SOL / 10n + r.fee - shown.back)
-  const shown2 = await engine.swapFee(keys, TOKEN, gate.WSOL)
-  const back = await engine.swap(keys, await engine.price(keys, TOKEN, gate.WSOL, SOL / 100n))
+  const shown2 = await engine.swapFee(keys, TOKEN, gate.WSOL, 'self')
+  const back = await engine.swap(keys, await engine.price(keys, TOKEN, gate.WSOL, SOL / 100n), 'self')
   assert.equal(start - bal(vault.authority), r.fee - shown.back + back.fee - shown2.back)
   assert.deepEqual((await engine.holdings(vault)).tokens, [])
   assert.equal((await engine.holdings(vault)).bblx, bblx - 2n * BURN)
@@ -158,8 +202,8 @@ test('close refuses while anything is left, then returns the rent', async () => 
   await assert.rejects(engine.close(keys), /move everything out/)
   const vault = await engine.find(keys), to = (await generateKeyPairSigner()).address
   let held = await engine.holdings(vault)
-  await engine.sendToken(keys, BURN_TEST_MINT, to, held.bblx - 2n * BURN)   // keep 69 for this order and 69 for the SOL
-  await engine.sendSol(keys, to, bal(vault.authority) - 1_000_000n)
+  await engine.sendToken(keys, BURN_TEST_MINT, to, held.bblx - 2n * BURN, 'self')   // keep 69 for this order and 69 for the SOL
+  await engine.sendSol(keys, to, bal(vault.authority), 'self')
   held = await engine.holdings(vault)
   assert.deepEqual([held.sol, held.bblx], [0n, 0n])
   const before = bal(keys.vaultKey.address)

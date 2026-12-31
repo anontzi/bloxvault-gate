@@ -3,13 +3,13 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { createPublicClient, createWalletClient, createTestClient, http, defineChain, concat, encodeAbiParameters, encodeFunctionData, keccak256, getContractAddress, pad, toHex, numberToHex, hexToBytes } from 'viem';
+import { createPublicClient, createWalletClient, createTestClient, http, defineChain, concat, encodeAbiParameters, encodeFunctionData, keccak256, getContractAddress, pad, toHex, numberToHex, hexToBytes, getAddress } from 'viem';
 import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
 import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
 import * as sdk from '../sdk.mjs';
 
 const art = (n) => JSON.parse(readFileSync(`out/${n}.json`));
-const [V, F, T, A] = ['BloxVault', 'BloxVaultFactory', 'MockToken', 'Attacker'].map(art);
+const [V, P, F, T, A] = ['BloxVault', 'BloxVaultProxy', 'BloxVaultFactory', 'MockToken', 'Attacker'].map(art);
 const code = '0x' + readFileSync('vendor/ml-dsa-fv/mldsa44.hex', 'utf8').trim().replace(/^0x/, '');
 const DEPLOYER = '0x4e59b44847b379578588920ca78fbf26c0b4956c';
 const user = privateKeyToAccount(generatePrivateKey()), thief = privateKeyToAccount(generatePrivateKey()), bot = privateKeyToAccount(generatePrivateKey());
@@ -37,7 +37,8 @@ try {
   const read = (address, abi, functionName, args = []) => pub.readContract({ address, abi, functionName, args });
 
   const verifier = await create2(sdk.initCodeFor(code));
-  const factory = await create2(concat([F.bytecode, encodeAbiParameters([{ type: 'address' }], [verifier])]));
+  const implementation = await create2(concat([V.bytecode, encodeAbiParameters([{ type: 'address' }], [verifier])]));
+  const factory = await create2(concat([F.bytecode, encodeAbiParameters([{ type: 'address' }, { type: 'address' }], [bot.address, implementation])]));
   const vaultFor = async (walletAddress, hash, salt) => { await write(factory, F.abi, 'create', [walletAddress, hash, salt]); return read(factory, F.abi, 'vaultAddress', [walletAddress, hash, salt]); };
   const vault = await vaultFor(user.address, keyHash, pad('0x01'));
   const twin = await vaultFor(user.address, keyHash, pad('0x02')); // same keys, another vault
@@ -48,8 +49,8 @@ try {
   const deadline = BigInt((await pub.getBlock()).timestamp + 36000n);
   const steal = sdk.sendToken(usdc, thief.address, 1000n);
   const signed = async (calls, { at = vault, d = deadline, by = user, secret = mldsa.secretKey } = {}) =>
-    sdk.signOrder(await read(at, V.abi, 'orderHash', [calls, d]), by, secret);
-  const argsOf = (calls, s, d = deadline, k = key) => [calls, d, s.walletSignature, k, s.signature];
+    sdk.signOrder(await read(at, V.abi, 'orderHash', [calls, d, 0n]), by, secret);
+  const argsOf = (calls, s, d = deadline, k = key, fee = 0n) => [calls, d, fee, s.walletSignature, k, s.signature];
   const data = (args) => encodeFunctionData({ abi: V.abi, functionName: 'execute', args });
   const simulate = (args, at = vault) => pub.simulateContract({ account: bot, address: at, abi: V.abi, functionName: 'execute', args });
   const refused = async (args, why = /./, at = vault) => { const before = await holdings(); await assert.rejects(simulate(args, at), why); assert.equal(await holdings(), before); };
@@ -85,13 +86,14 @@ try {
     for (const calls of [sdk.sendToken(usdc, user.address, 1000n), [{ ...c, value: 1n }], [{ ...c, to: twin }], [c, c], [c, ...sdk.sendNative(thief.address, 1n)], []])
       await refused(argsOf(calls, good), /wallet signature/);
     await refused(argsOf(steal, good, deadline + 1n), /wallet signature/);
+    await refused(argsOf(steal, good, deadline, key, 1n), /wallet signature/); // a fee nobody signed
     await refused(argsOf(steal, await signed(steal, { d: 1n }), 1n), /expired/);
   });
   await test('an order signed for another vault, or another chain: refused', async () => {
     await refused(argsOf(steal, good), /wallet signature/, twin);
-    const hash = await read(vault, V.abi, 'orderHash', [steal, deadline]);
+    const hash = await read(vault, V.abi, 'orderHash', [steal, deadline, 0n]);
     await node.request({ method: 'anvil_setChainId', params: [8453] });
-    assert.notEqual(await read(vault, V.abi, 'orderHash', [steal, deadline]), hash);
+    assert.notEqual(await read(vault, V.abi, 'orderHash', [steal, deadline, 0n]), hash);
     await assert.rejects(pub.call({ account: bot.address, to: vault, data: data(argsOf(steal, good)) }));
     await node.request({ method: 'anvil_setChainId', params: [196] });
   });
@@ -101,8 +103,8 @@ try {
     const nonce = await read(vault, V.abi, 'nonce');
     // the next order, pre-signed for nonce + 1
     const inner = keccak256(encodeAbiParameters(
-      [{ type: 'string' }, { type: 'uint256' }, { type: 'address' }, { type: 'uint256' }, { type: 'uint256' }, { type: 'tuple[]', components: [{ name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }] }],
-      ['BloxVault order v1', 196n, vault, nonce + 1n, deadline, steal]));
+      [{ type: 'string' }, { type: 'uint256' }, { type: 'address' }, { type: 'uint256' }, { type: 'uint256' }, { type: 'uint256' }, { type: 'tuple[]', components: [{ name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }] }],
+      ['BloxVault order v2', 196n, vault, nonce + 1n, deadline, 0n, steal]));
     const innerSigs = await sdk.signOrder(inner, user, mldsa.secretKey);
     await write(attacker, A.abi, 'load', [vault, data(argsOf(steal, innerSigs))]);
     await refused(argsOf(outer, await signed(outer)), /reentered/);
@@ -151,12 +153,9 @@ try {
     const mirrored = concat([b.slice(0, 66), pad(numberToHex(N - BigInt('0x' + b.slice(66, 130)))), numberToHex(55 - parseInt(b.slice(130), 16), { size: 1 })]);
     await refused(argsOf(calls, { ...s, walletSignature: mirrored }), /wallet signature/);
   });
-  await test('the factory refuses another verifier, and a vault with a fake one stays shut', async () => {
-    await assert.rejects(deploy(F, [usdc]), /wrong verifier|revert/);
-    for (const fake of [thief.address, usdc]) { // no code, and a contract that is not a verifier
-      const open = await deploy(V, [fake, user.address, keyHash]);
-      await assert.rejects(simulate(argsOf([], await signed([], { at: open })), open), /ML-DSA signature/);
-    }
+  await test('no code with another verifier, and the bare code belongs to nobody', async () => {
+    for (const fake of [thief.address, usdc]) await assert.rejects(deploy(V, [fake]), /wrong verifier|revert/);
+    await assert.rejects(simulate(argsOf([], await signed([])), implementation), /not a vault/);
   });
   await test('nobody else can create a vault with your address for their keys', async () => {
     const mine = await read(factory, F.abi, 'vaultAddress', [user.address, keyHash, pad('0x03')]);
@@ -165,9 +164,25 @@ try {
     await write(factory, F.abi, 'create', [user.address, keyHash, pad('0x03')], thief); // a stranger may create yours
     assert.equal(await read(mine, V.abi, 'wallet'), user.address);
   });
-  await test('execute is the only function that can change anything', async () => {
-    const writes = V.abi.filter((x) => x.type === 'function' && !['view', 'pure'].includes(x.stateMutability)).map((x) => x.name);
-    assert.deepEqual(writes, ['execute']);
+  await test('execute is the only function a vault has that can change anything', async () => {
+    const writes = (a) => a.abi.filter((x) => x.type === 'function' && !['view', 'pure'].includes(x.stateMutability)).map((x) => x.name).sort();
+    assert.deepEqual(writes(V), ['execute']);
+    assert.deepEqual(writes(P), []);
+    assert.deepEqual(writes(F), ['create', 'renounce', 'upgrade']);
+  });
+  await test('only the owner can change the code; vaults keep address, funds and counter; renounce ends it', async () => {
+    const next = await deploy(V, [verifier]);
+    await assert.rejects(pub.simulateContract({ account: thief, address: factory, abi: F.abi, functionName: 'upgrade', args: [next] }), /not the owner/);
+    await assert.rejects(pub.simulateContract({ account: thief, address: factory, abi: F.abi, functionName: 'renounce' }), /not the owner/);
+    await assert.rejects(pub.simulateContract({ account: bot, address: factory, abi: F.abi, functionName: 'upgrade', args: [thief.address] }), /no code/);
+    const before = await holdings(), address = await read(factory, F.abi, 'vaultAddress', [user.address, keyHash, pad('0x01')]);
+    await write(factory, F.abi, 'upgrade', [next]);
+    assert.equal(await read(factory, F.abi, 'implementation'), getAddress(next));
+    assert.equal(await read(factory, F.abi, 'vaultAddress', [user.address, keyHash, pad('0x01')]), address);
+    assert.equal(await holdings(), before);
+    assert.equal(await read(vault, V.abi, 'wallet'), user.address);
+    await write(factory, F.abi, 'renounce', []);
+    await assert.rejects(pub.simulateContract({ account: bot, address: factory, abi: F.abi, functionName: 'upgrade', args: [implementation] }), /not the owner/);
   });
   await test('the deployed verifier against every upstream test vector, valid and invalid', async () => {
     const rows = readFileSync('test/verifier-vectors.txt', 'utf8').trim().split('\n');

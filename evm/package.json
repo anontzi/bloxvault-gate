@@ -3,7 +3,7 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
-    "test": "node build.mjs && node test/run.mjs && node test/attack.mjs"
+    "test": "node build.mjs && node test/run.mjs && node test/attack.mjs && node test/yard.mjs"
   },
   "type": "module",
   "devDependencies": {
