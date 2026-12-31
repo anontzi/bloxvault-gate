@@ -1,0 +1,16 @@
+{
+  "name": "bloxvault-evm",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node build.mjs && node test/run.mjs && node test/attack.mjs"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@foundry-rs/anvil": "1.7.1",
+    "@noble/hashes": "2.0.1",
+    "@noble/post-quantum": "0.5.4",
+    "solc": "0.8.30",
+    "viem": "2.58.18"
+  }
+}

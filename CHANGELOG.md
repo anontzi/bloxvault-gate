@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- EVM to Solana bridge order: Circle's Forwarding Service can now create the vault's USDC account, with a fee ceiling from Circle's quote. Local tests only.
+- Vault engine (`sdk/vault3.mjs`): open, send, swap, close and take back leftover setup SOL, from the 24 words. Browser bundle (`web/bloxvault3.js`, built by `tools/build-web.mjs`). Local tests only.
+- Relayer (`relayer/`) and its client helper (`sdk/client.mjs`): carries out signed orders and pays their fee, and can not be made to spend its own funds. Local tests only.
+- `evm/`: a user vault for EVM chains at an address ending `1111`. Any token in; out only with the EVM wallet and ML-DSA-44 signatures; ML-DSA checked by eth-act's Lean-proved verifier (proof rebuilt here); USDC and native bridge to Solana through CCTP. Local tests only, not deployed, not audited.
+
 - First perps round trip on mainnet: a vault opened and closed a $12 SOL short on Jupiter Perps with ML-DSA signed requests, and about $10.48 of the $10.50 came back.
 - README: the Percolator link now points to `percolator-lean`, which the test uses.
 - First swap from a vault on mainnet: 0.005 SOL to USDC through Jupiter, one ML-DSA signed order, 69 BBLX burned.

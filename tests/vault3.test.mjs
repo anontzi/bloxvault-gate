@@ -1,0 +1,173 @@
+// The engine the app uses, end to end against the real programs in LiteSVM, with the real relayer core in between.
+// Build first: npm run build:lean && npm run build:program && npm run build:standin
+import { test, before } from 'node:test'
+import assert from 'node:assert/strict'
+import { LiteSVM, FailedTransactionMetadata } from 'litesvm'
+import { generateKeyPairSigner, getProgramDerivedAddress, lamports, getAddressEncoder, getAddressDecoder, getTransactionDecoder, getBase64Encoder, getCompiledTransactionMessageDecoder } from '@solana/kit'
+import * as gate from '../sdk/index.mjs'
+import { keysFromSeed, createVaultEngine, ataOf } from '../sdk/vault3.mjs'
+import { makeRelayer } from '../relayer/core.mjs'
+import { giveBurnToken, BURN, ONE } from './burn.mjs'
+import { prepareOpen, BOUGHT } from './open.mjs'
+import { LEAN_TEST_ID as lean, GUARD_TEST_ID as guard, BURN_TEST_MINT } from './lean-id.mjs'
+
+const file = p => new URL(p, import.meta.url).pathname
+const SOL = 1_000_000_000n, enc = getAddressEncoder(), dec = getAddressDecoder()
+let svm, executor, engine, keys, relayerKey, prepared, TOKEN, poolAuth, poolSol, poolTok
+const RENT = 2_039_280n
+function putMint(a, decimals) {
+  const d = new Uint8Array(82); d[44] = decimals; d[45] = 1
+  svm.setAccount({ address: a, data: d, executable: false, lamports: lamports(SOL), programAddress: gate.TOKEN_PROGRAM, space: 82n })
+}
+function putToken(a, mint, owner, amount, native) {
+  const d = new Uint8Array(165), v = new DataView(d.buffer)
+  d.set(enc.encode(mint), 0); d.set(enc.encode(owner), 32); v.setBigUint64(64, amount, true); d[108] = 1
+  if (native) { v.setUint32(109, 1, true); v.setBigUint64(113, RENT, true) }
+  svm.setAccount({ address: a, data: d, executable: false, lamports: lamports(RENT + (native ? amount : 0n)), programAddress: gate.TOKEN_PROGRAM, space: 165n })
+}
+// The stand-in as a swap venue: 1 SOL = 100 TOKEN, both ways.
+async function route({ inputMint, outputMint, amount, taker }) {
+  const solIn = inputMint === gate.WSOL, got = solIn ? BigInt(amount) / 10n : BigInt(amount) * 10n
+  const from = await ataOf(taker, inputMint, gate.TOKEN_PROGRAM), to = await ataOf(taker, outputMint, gate.TOKEN_PROGRAM)
+  const data = new Uint8Array(16), v = new DataView(data.buffer)
+  v.setBigUint64(0, BigInt(amount), true); v.setBigUint64(8, got, true)
+  const a = (pubkey, isWritable, isSigner = false) => ({ pubkey, isWritable, isSigner })
+  return { outAmount: String(got), otherAmountThreshold: String(got), routePlan: [{ swapInfo: { label: 'stand-in' } }],
+    swapInstruction: { programId: gate.JUPITER, data: Buffer.from(data).toString('base64'),
+      accounts: [a(taker, false, true), a(from, true), a(solIn ? poolSol : poolTok, true), a(solIn ? poolTok : poolSol, true), a(to, true), a(poolAuth, false), a(gate.TOKEN_PROGRAM, false)] } }
+}
+const bal = k => svm.getBalance(k) ?? 0n
+const decode = w => getTransactionDecoder().decode(getBase64Encoder().encode(w))
+const seen = new Set()
+const account = a => { const x = svm.getAccount(a); return !x || x.exists === false ? null : { data: Uint8Array.from(x.data), owner: x.programAddress, lamports: x.lamports } }
+function run(wire) {
+  const tx = decode(wire)
+  const r = svm.sendTransaction(tx)
+  svm.expireBlockhash()
+  if (r instanceof FailedTransactionMetadata) throw new Error(r.meta().logs().join('\n'))
+  for (const a of getCompiledTransactionMessageDecoder().decode(tx.messageBytes).staticAccounts) seen.add(a)
+}
+const chain = {
+  async account(a) { return account(a) },
+  async rent(size) { return svm.minimumBalanceForRentExemption(BigInt(size)) },
+  async used(a) { return seen.has(a) },
+  async slot() { return svm.getClock().slot },
+  async blockhash() { return { blockhash: svm.latestBlockhash(), lastValidBlockHeight: 0n } },
+  async send(w) { run(w) },
+  async tokens(owner) {
+    return [...seen].flatMap(a => {
+      const x = account(a)
+      if (!x || x.owner !== gate.TOKEN_PROGRAM || x.data.length !== 165 || dec.decode(x.data.slice(32, 64)) !== owner) return []
+      return [{ account: a, mint: dec.decode(x.data.slice(0, 32)), amount: new DataView(x.data.buffer).getBigUint64(64, true) }]
+    })
+  },
+  async simulate(w) { const r = svm.simulateTransaction(decode(w)); return r instanceof FailedTransactionMetadata ? { ok: false, why: r.meta().logs().join('\n') } : { ok: true } },
+}
+
+before(async () => {
+  svm = new LiteSVM()
+  executor = (await generateKeyPairSigner()).address
+  svm.addProgramFromFile(lean, file('../lean/build/gate.so'))
+  svm.addProgramFromFile(guard, file('../lean/build/guard.so'))
+  svm.addProgramFromFile(executor, file('../program/target/deploy/bloxvault_gate.so'))
+  const scratch = (await generateKeyPairSigner()).address
+  svm.setAccount({ address: scratch, data: new Uint8Array(gate.SCRATCH_LEN), executable: false, lamports: lamports(SOL), programAddress: lean, space: BigInt(gate.SCRATCH_LEN) })
+  svm.warpToSlot(10n)
+  // Wrapped SOL's mint exists on a real network.
+  const wsolMint = new Uint8Array(82); wsolMint[44] = 9; wsolMint[45] = 1
+  svm.setAccount({ address: gate.WSOL, data: wsolMint, executable: false, lamports: lamports(SOL), programAddress: gate.TOKEN_PROGRAM, space: 82n })
+  relayerKey = await generateKeyPairSigner()
+  svm.airdrop(relayerKey.address, lamports(SOL))
+  keys = await keysFromSeed(new Uint8Array(32).fill(5))
+  const config = { network: 'devnet', lean, executor, guard, scratch, burnMint: BURN_TEST_MINT, relayer: relayerKey.address, pool: null }
+  const relayer = makeRelayer({ chain, signer: relayerKey, lean, executor })
+  const quote = async q => {
+    if (q.taker !== prepared.buyer) return route(q)
+    // The stand-in at Jupiter's address, in the shape of Jupiter's build answer.
+    const { swap } = prepared
+    return { outAmount: String(BOUGHT), otherAmountThreshold: String(BOUGHT), swapInstruction: { programId: gate.JUPITER, data: Buffer.from(swap.data).toString('base64'), accounts: swap.accounts.map(a => ({ pubkey: a.address, isSigner: !!a.signer, isWritable: !!a.writable })) } }
+  }
+  engine = createVaultEngine({ config, chain, relay: relayer.relay, quote })
+  // The test pool and the accounts the stand-in swap names.
+  const vault = await engine.find(keys)
+  prepared = await prepareOpen(svm, { executor, state: vault.state, authority: vault.authority })
+  config.pool = prepared.pool
+  // Accounts the engine creates itself must not be there yet.
+  for (const a of [prepared.burn.account, prepared.passing, prepared.wsol]) svm.setAccount({ address: a, data: new Uint8Array(0), executable: false, lamports: lamports(0n), programAddress: gate.SYSTEM_PROGRAM, space: 0n })
+  await giveBurnToken(svm, vault.authority, 0n)
+  TOKEN = (await generateKeyPairSigner()).address
+  poolAuth = (await getProgramDerivedAddress({ programAddress: gate.JUPITER, seeds: ['pool'] }))[0]
+  poolSol = (await generateKeyPairSigner()).address; poolTok = (await generateKeyPairSigner()).address
+  putMint(TOKEN, 6)
+  putToken(poolSol, gate.WSOL, poolAuth, 5n * SOL, true)
+  putToken(poolTok, TOKEN, poolAuth, 1_000_000_000_000n)
+  svm.setAccount({ address: prepared.burn.account, data: new Uint8Array(0), executable: false, lamports: lamports(0n), programAddress: gate.SYSTEM_PROGRAM, space: 0n })
+})
+
+test('the same 24 words give the same keys and the same vault', async () => {
+  const again = await keysFromSeed(new Uint8Array(32).fill(5))
+  assert.equal(again.vaultKey.address, keys.vaultKey.address)
+  assert.equal((await engine.find(again)).authority, (await engine.find(keys)).authority)
+})
+
+test('opening needs SOL on the vault key, then makes the vault and buys BBLX', async () => {
+  await assert.rejects(engine.open(keys), /not enough SOL/)
+  svm.airdrop(keys.vaultKey.address, lamports(SOL / 5n))
+  const steps = []
+  const vault = await engine.open(keys, s => steps.push(s))
+  assert.equal(vault.status, 'open')
+  assert.equal(steps.filter(s => s === 'prepare').length, gate.PREPARE_STEPS)
+  assert.equal((await engine.holdings(vault)).bblx, BOUGHT)
+  console.log(`  opening spent ${Number(SOL / 5n - bal(keys.vaultKey.address)) / 1e9} SOL of the vault key`)
+})
+
+test('send SOL and a token; the relayer is never out of pocket', async () => {
+  const vault = await engine.find(keys), before = bal(relayerKey.address)
+  svm.airdrop(vault.authority, lamports(SOL))
+  const to = (await generateKeyPairSigner()).address
+  await engine.sendSol(keys, to, SOL / 4n)
+  assert.equal(bal(to), SOL / 4n)
+  await engine.sendToken(keys, BURN_TEST_MINT, to, 100n * ONE)
+  const dest = await ataOf(to, BURN_TEST_MINT, gate.TOKEN_PROGRAM)
+  seen.add(dest)
+  assert.equal(new DataView(account(dest).data.buffer).getBigUint64(64, true), 100n * ONE)
+  assert.ok(bal(relayerKey.address) > before)
+  assert.equal((await engine.holdings(vault)).bblx, BOUGHT - 2n * BURN - 100n * ONE)
+})
+
+test('swap SOL into a token inside the vault and back again', async () => {
+  const vault = await engine.find(keys), relayerBefore = bal(relayerKey.address)
+  const start = bal(vault.authority), bblx = (await engine.holdings(vault)).bblx
+  const q = await engine.price(keys, gate.WSOL, TOKEN, SOL / 10n)
+  const shown = await engine.swapFee(keys, gate.WSOL, TOKEN)
+  const r = await engine.swap(keys, q)
+  assert.equal(shown.fee, r.fee)
+  const account = await ataOf(vault.authority, TOKEN, gate.TOKEN_PROGRAM)
+  seen.add(account)
+  assert.deepEqual((await engine.holdings(vault)).tokens.map(t => [t.mint, t.amount]), [[TOKEN, SOL / 100n]])
+  assert.equal(start - bal(vault.authority), SOL / 10n + r.fee - shown.back)
+  const shown2 = await engine.swapFee(keys, TOKEN, gate.WSOL)
+  const back = await engine.swap(keys, await engine.price(keys, TOKEN, gate.WSOL, SOL / 100n))
+  assert.equal(start - bal(vault.authority), r.fee - shown.back + back.fee - shown2.back)
+  assert.deepEqual((await engine.holdings(vault)).tokens, [])
+  assert.equal((await engine.holdings(vault)).bblx, bblx - 2n * BURN)
+  assert.ok(bal(relayerKey.address) >= relayerBefore, 'the relayer is not out of pocket')
+})
+
+test('close refuses while anything is left, then returns the rent', async () => {
+  await assert.rejects(engine.close(keys), /move everything out/)
+  const vault = await engine.find(keys), to = (await generateKeyPairSigner()).address
+  let held = await engine.holdings(vault)
+  await engine.sendToken(keys, BURN_TEST_MINT, to, held.bblx - 2n * BURN)   // keep 69 for this order and 69 for the SOL
+  await engine.sendSol(keys, to, bal(vault.authority) - 1_000_000n)
+  held = await engine.holdings(vault)
+  assert.deepEqual([held.sol, held.bblx], [0n, 0n])
+  const before = bal(keys.vaultKey.address)
+  await engine.close(keys)
+  assert.ok(bal(keys.vaultKey.address) > before)
+  assert.equal((await engine.find(keys)).index, 1, 'a closed state key is not used again')
+  // The setup SOL and the rent come back to the user's own wallet.
+  const home = (await generateKeyPairSigner()).address, setup = await engine.setupBalance(keys)
+  assert.equal(await engine.sweep(keys, home), setup - 5_000n)
+  assert.deepEqual([bal(home), await engine.setupBalance(keys)], [setup - 5_000n, 0n])
+})

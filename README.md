@@ -116,6 +116,18 @@ Native SOL: the executor wraps it before the swap and unwraps it after, in the s
 
 Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), a long or a liquidation on Jupiter Perps, a request the keeper turns down, or Percolator on a live network. On mainnet one swap pair (SOL to USDC) has run; the other pairs above ran on the copy only.
 
+## Relayer
+
+`relayer/relayer.mjs` pays Solana's fee for an order and is paid the fee signed in it, so a vault needs no SOL outside itself to run one. It signs only as fee payer: an approval and its execution (or the execution alone, when the owner approved earlier), plus token accounts to create. Its address may appear nowhere else in the transaction, and the order's fee must cover the cost. `sdk/client.mjs` builds these transactions. Tested in LiteSVM (`tests/relayer.test.mjs`), not yet run against a live network.
+
+```sh
+RPC_URL=<rpc> LEAN_ID=<gate> EXECUTOR_ID=<executor> SCRATCH=<account> RELAYER_KEY=relayer.json node relayer/relayer.mjs
+```
+
+## Vault engine
+
+`sdk/vault3.mjs` is what an app drives: both keys from the same 24 words, opening a vault (with its BBLX buy), sending SOL and tokens, swapping and closing. Opening costs the vault key about 0.075 SOL in the local test, most of it rent and the 0.02 SOL BBLX buy. A swap stays in the vault, and SOL left on the setup address can be taken back (`sweep`). `sdk/rpc.mjs` reads the chain over JSON-RPC. `node tools/build-web.mjs` bundles the engine for the browser into `web/bloxvault3.js`, which the Brainblox app vendors. Opening, sending, swapping, sweeping and closing are tested in LiteSVM with a stand-in for Jupiter (`tests/vault3.test.mjs`).
+
 ## Build and test
 
 Needs Node 20+, the Solana build tools and Lean (`elan`).
