@@ -1,0 +1,20 @@
+{
+  "name": "BloxVault",
+  "logo": "https://brainblox.world/icon-512.png",
+  "description": "Self-custody vault. A Lean program checks an ML-DSA-44 (post-quantum) approval, and this program carries out exactly the approved instruction, once.",
+  "notification": "Not audited. The programs are upgradeable. Keep only what you can afford to lose in a vault.",
+  "sdk": "https://github.com/anontzi/bloxvault-gate/tree/checkpoint-mode/sdk",
+  "project_url": "https://brainblox.world/",
+  "contacts": [
+    "link:https://github.com/anontzi/bloxvault-gate/issues",
+    "twitter:@brainbloxsol"
+  ],
+  "policy": "https://github.com/anontzi/bloxvault-gate/issues",
+  "preferred_languages": [
+    "en"
+  ],
+  "source_code": "https://github.com/anontzi/bloxvault-gate/tree/checkpoint-mode/program",
+  "auditors": [
+    "None"
+  ]
+}

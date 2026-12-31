@@ -1,0 +1,609 @@
+{
+  "kind": "rootNode",
+  "standard": "codama",
+  "version": "1.9.2",
+  "program": {
+    "kind": "programNode",
+    "name": "bloxVault",
+    "publicKey": "9i9q7tvUqJ1gCASrXMGA9EGdweBS8AQpn6cwHYC2Fb4C",
+    "version": "0.1.0",
+    "docs": [
+      "Self-custody vault. A Lean program checks an ML-DSA-44 (post-quantum) approval, and this program carries out exactly the approved instruction, once."
+    ],
+    "instructions": [
+      {
+        "kind": "instructionNode",
+        "name": "open",
+        "docs": [
+          "Opens a vault: swaps 0.02 SOL into BBLX through Jupiter. The accounts of the swap follow these."
+        ],
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "payer",
+            "isWritable": true,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Pays for the order counter."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Payer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "state",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Owned by the Lean program; holds the approval."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault state"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "done",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "PDA [\"done\", state]."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Order counter"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "systemProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "System program."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "System program"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "buyer",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "PDA [\"buy\", state]; holds only the SOL being swapped."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Buyer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "buyerWsol",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Token account of the buyer."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Buyer wrapped SOL"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "tokenProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Token program."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Token program"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vaultToken",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Token account of the vault."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault BBLX account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "burnMint",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "The token every order burns."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "BBLX mint"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "jupiter",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Jupiter program."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Jupiter"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "buyerToken",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Emptied into the vault and closed."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Buyer BBLX account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "burnTokenProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Token program of BBLX."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "BBLX token program"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "pool",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Prices the opening buy."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "BBLX pool"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "poolBase",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Reserve of the pool."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Pool BBLX reserve"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "poolQuote",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Reserve of the pool."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Pool SOL reserve"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "defaultValue": {
+              "kind": "numberValueNode",
+              "number": 0
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "minOut",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Minimum BBLX out"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "swap",
+            "type": {
+              "kind": "bytesTypeNode"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Swap accounts and data"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Open vault",
+          "interpolatedIntent": "Open vault"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "execute",
+        "docs": [
+          "Carries out the approved instruction once, signing as the vault, and burns 69 BBLX. The accounts of the approved instruction follow these."
+        ],
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "relayer",
+            "isWritable": true,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Brings the order on chain and gets its fee."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Relayer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "state",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Owned by the Lean program; holds the approval."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault state"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "done",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "PDA [\"done\", state]."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Order counter"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vault",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "PDA [\"gate\", state]; holds the funds."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "systemProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "System program."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "System program"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "target",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "The program of the approved instruction."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Target program"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vaultToken",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "BBLX is burned from here."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault BBLX account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "burnMint",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "The token every order burns."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "BBLX mint"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "burnTokenProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Token program of BBLX."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "BBLX token program"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "checkpointMode",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "PDA [\"pq\", state]."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Checkpoint mode"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "afterglowLatest",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "The newest finalized post-quantum checkpoint."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Afterglow Latest"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "defaultValue": {
+              "kind": "numberValueNode",
+              "number": 1
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "wrap",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u64",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Lamports to wrap"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "unwrap",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Unwrap after (1 yes)"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "order",
+            "type": {
+              "kind": "bytesTypeNode"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Floors, flags and instruction data"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Run an approved order",
+          "interpolatedIntent": "Run an approved order"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "queue",
+        "docs": [
+          "Notes when an approved order was first seen. Only needed while checkpoint mode is on."
+        ],
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "state",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Owned by the Lean program; holds the approval."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault state"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "done",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "PDA [\"done\", state]."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Order counter"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "checkpointMode",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "PDA [\"pq\", state]."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Checkpoint mode"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "defaultValue": {
+              "kind": "numberValueNode",
+              "number": 2
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Queue an approved order",
+          "interpolatedIntent": "Queue an approved order"
+        }
+      }
+    ]
+  }
+}
