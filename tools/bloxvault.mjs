@@ -17,6 +17,7 @@ import { launch, collect, waitingFees, problem, LAUNCH_ROOM } from '../sdk/launc
 import { seedToWords, wordsToSeed } from './words.mjs'
 
 export const MAINNET = {
+  vector: true,   // new vaults approve orders through Blueshift's Vector program (ML-DSA-44)
   network: 'mainnet',
   lean: 'TSzJMe5ayZsTfEDk43USkwuQXseC4NbrneZrkot8krH',
   executor: '9i9q7tvUqJ1gCASrXMGA9EGdweBS8AQpn6cwHYC2Fb4C',
@@ -191,7 +192,7 @@ export async function run(argv, { ask, say = console.log, env = process.env, dep
   }
   if (command === 'create') {
     if (vault.status === 'open') return say(`The vault is already there: ${vault.authority}`)
-    const cost = await engine.openCost(), have = await engine.setupBalance(keys)
+    const cost = await engine.openCost(keys), have = await engine.setupBalance(keys)
     if (vault.status === 'new' && have < cost) return say(`Send at least ${fmt(cost - have, 9)} more SOL to ${setup}, then run "create" again.`)
     await confirm([['Make a vault', 'Solana mainnet'], ['Paid by', setup], ['Costs about', `${fmt(cost, 9)} SOL (rent, fees and a first 0.02 SOL of BBLX)`]])
     const opened = await engine.open(keys, (stage, i) => say(stage === 'create' ? 'Creating the account…' : stage === 'buy' ? 'Buying the first BBLX…' : `Preparing ${i + 1}/21…`))

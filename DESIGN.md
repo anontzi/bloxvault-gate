@@ -83,3 +83,11 @@ Percolator stays in local tests for now. A market of our own needs a price sourc
 ## Floors
 
 Signing an exact instruction fixes what is asked for, not what comes back. A floor fixes the least that must remain in an account. The check only reads accounts, so it can be written and proven in Lean: the executor cannot be, because it has to call programs such as Jupiter and Percolator, which lean-svm's cross-program calls do not cover.
+
+## Vector approvals
+
+A linked vault keeps its approval in its own `done` account (PDA `["done", state]`), grown to 128 bytes: last order run (0), vault key (8), Vector account (40), approval number (72), expiry (80), fee (88), action hash (96). `approve` is accepted only as a top-level instruction, signed by the vault key, in a transaction that also has a Vector instruction `Advance` listing the vault's Vector account. Vector checks the ML-DSA-44 signature over the transaction's instructions and its own nonce, so an approval can not be replayed or changed. `execute` then runs it as before.
+
+A new linked vault is opened with the state key signing, so nobody else can claim the address. An old vault links through an order approved the old way, and only to a Vector account that holds the same ML-DSA public key as the vault. Closing clears the vault key and Vector account, so nothing can be approved again.
+
+Trust: Vector and its ML-DSA-44 verifier are Blueshift's programs, upgradeable by them. This path has no Lean proof.

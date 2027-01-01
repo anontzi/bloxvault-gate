@@ -41,6 +41,17 @@
 //!              token account (writable) and the Token program.
 //! - 2 queue    [state, done, checkpoint mode account (writable)]  no data. Anyone can call it: it notes when the
 //!              approved order was first seen. Only needed while checkpoint mode is on.
+//! - 3 approve  [vault key (signer), done (writable), vector account, instructions sysvar]
+//!              data: 3 | state (32) | expiry u64 | fee u64 | action hash (32). Linked vaults only.
+//! - 4 open (new vault, linked from the start): the accounts of `open` with the state key signing and the vector account
+//!              before the accounts of the swap.
+//! - 5 close (linked vaults)  [vault key (signer), done (writable), vector account, instructions sysvar]
+//!              data: 5 | state (32). Nothing is approved for the vault again.
+//!
+//! Vector: a vault is "linked" once its approvals come from a Blueshift Vector account of its ML-DSA-44 key instead of
+//! the Lean program. A new vault starts linked; an old one becomes linked by an order, approved the old way, whose
+//! target is this program (data: one byte 2, account: the vector account). The vault key still signs every approval.
+//! The Lean proofs do not cover this path.
 //!
 //! Native SOL: `wrap` lamports move from the authority into its wrapped SOL account before the instruction, and
 //! `unwrap` closes that account into the authority after it. Both are part of the signed action.
@@ -59,7 +70,7 @@ use pinocchio::{
     no_allocator, nostd_panic_handler, program_entrypoint,
     program_error::ProgramError,
     pubkey::{find_program_address, Pubkey},
-    sysvars::{clock::Clock, rent::Rent, Sysvar},
+    sysvars::{clock::Clock, instructions::Instructions, rent::Rent, Sysvar},
     ProgramResult,
 };
 use pinocchio_system::instructions::{Allocate, Assign, Transfer};
@@ -132,6 +143,28 @@ const ACTION: usize = 20632;
 /// The `done` account: the last approval number carried out.
 const DONE_LEN: usize = 8;
 
+/// Blueshift's Vector program and its ML-DSA-44 verifier. Both are upgradeable by Blueshift; every approval still
+/// needs the vault key's own signature, so neither can approve anything alone.
+pub const VECTOR: Pubkey = pinocchio_pubkey::pubkey!("vector6ET6FCE7SuVSX4sySruk7LmVKbgrHKfGZMeny");
+pub const MLDSA44: Pubkey = pinocchio_pubkey::pubkey!("MLDSA44TaUaTDm3hyxNPM5JTq4ZnjVLeRKicWeXuWzA");
+/// A finished ML-DSA-44 Vector account: 112 header, 1,312 public key, 20,544 prepared key. The prepared key ends with
+/// the 64-byte hash of the public key.
+const VECTOR_LEN: usize = 112 + 1312 + 20544;
+const VECTOR_VERIFIER: usize = 64;
+const VECTOR_KEY_HASH: usize = VECTOR_LEN - 64;
+/// The same hash in a Lean state account.
+const LEAN_KEY_HASH: usize = 20544;
+/// A vault approved through Vector keeps everything in its `done` account, grown to this size:
+/// last approval carried out u64 | vault key (32) | vector account (32) | approval number u64 | expiry u64 | fee u64 |
+/// action hash (32).
+const LINKED_LEN: usize = 128;
+const L_OWNER: usize = 8;
+const L_VECTOR: usize = 40;
+const L_NUMBER: usize = 72;
+const L_EXPIRY: usize = 80;
+const L_FEE: usize = 88;
+const L_ACTION: usize = 96;
+
 #[repr(u32)]
 enum Fail {
     BadInstruction = 1,
@@ -147,6 +180,10 @@ enum Fail {
     NotQueued,
     NoCheckpointYet,
     BadSetting,
+    /// Not a finished ML-DSA-44 Vector account, or not one with this vault's key.
+    BadVector,
+    /// No Vector `Advance` for the vault's account in the transaction.
+    NotSigned,
 }
 impl From<Fail> for ProgramError {
     fn from(f: Fail) -> Self {
@@ -159,6 +196,9 @@ fn process(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
         Some((0, rest)) => open(program_id, accounts, rest),
         Some((1, rest)) => execute(program_id, accounts, rest),
         Some((2, [])) => queue(program_id, accounts),
+        Some((3, rest)) => approve(program_id, accounts, rest),
+        Some((4, rest)) => open_linked(program_id, accounts, rest),
+        Some((5, rest)) => close_linked(program_id, accounts, rest),
         _ => Err(Fail::BadInstruction.into()),
     }
 }
@@ -168,6 +208,166 @@ fn check_state(state: &AccountInfo) -> ProgramResult {
         return Err(Fail::NotAState.into());
     }
     Ok(())
+}
+
+/// Whether this vault takes its approvals from Vector. `done` must already be checked to be the state's.
+fn is_linked(program_id: &Pubkey, done: &AccountInfo) -> bool {
+    done.is_owned_by(program_id) && done.data_len() == LINKED_LEN
+}
+
+/// The `done` account of a vault, checked, and whether the vault is linked. A linked vault no longer reads its Lean
+/// state account (a new one never had it); any other must have a valid one.
+fn check_vault(program_id: &Pubkey, state: &AccountInfo, done: &AccountInfo) -> Result<bool, ProgramError> {
+    let (address, _) = find_program_address(&[b"done", state.key()], program_id);
+    if done.key() != &address {
+        return Err(Fail::BadAccounts.into());
+    }
+    if is_linked(program_id, done) {
+        return Ok(true);
+    }
+    check_state(state)?;
+    if !done.is_owned_by(program_id) || done.data_len() != DONE_LEN {
+        return Err(Fail::BadAccounts.into());
+    }
+    Ok(false)
+}
+
+/// The latest approval of a vault: its number, expiry, fee and action hash.
+fn approval(state: &AccountInfo, done: &AccountInfo, linked: bool) -> Result<(u64, u64, u64, [u8; 32]), ProgramError> {
+    let mut action = [0u8; 32];
+    if linked {
+        let data = done.try_borrow_data()?;
+        action.copy_from_slice(&data[L_ACTION..L_ACTION + 32]);
+        return Ok((u64_at(&data, L_NUMBER), u64_at(&data, L_EXPIRY), u64_at(&data, L_FEE), action));
+    }
+    let record = state.try_borrow_data()?;
+    if u64_at(&record, APPROVED) != 1 {
+        return Err(Fail::NotApproved.into());
+    }
+    action.copy_from_slice(&record[ACTION..ACTION + 32]);
+    Ok((u64_at(&record, NONCE), u64_at(&record, EXPIRY), u64_at(&record, FEE), action))
+}
+
+/// A finished Vector account whose signatures are checked by the ML-DSA-44 verifier.
+fn check_vector(vector: &AccountInfo) -> ProgramResult {
+    if !vector.is_owned_by(&VECTOR) || vector.data_len() != VECTOR_LEN {
+        return Err(Fail::BadVector.into());
+    }
+    let data = vector.try_borrow_data()?;
+    // A zero nonce is an account that is not finished.
+    if data[VECTOR_VERIFIER..VECTOR_VERIFIER + 32] != MLDSA44 || data[..32] == [0; 32] {
+        return Err(Fail::BadVector.into());
+    }
+    Ok(())
+}
+
+/// Write a vault's `done` account as a linked one, starting at approval number `number` with nothing waiting.
+fn set_linked(done: &AccountInfo, number: u64, owner: &[u8], vector: &[u8]) -> ProgramResult {
+    let mut data = done.try_borrow_mut_data()?;
+    data.fill(0);
+    data[..8].copy_from_slice(&number.to_le_bytes());
+    data[L_OWNER..L_OWNER + 32].copy_from_slice(owner);
+    data[L_VECTOR..L_VECTOR + 32].copy_from_slice(vector);
+    data[L_NUMBER..L_NUMBER + 8].copy_from_slice(&number.to_le_bytes());
+    Ok(())
+}
+
+/// Move a vault with a Lean state account to Vector approvals. Runs as an order approved the old way, so both old
+/// keys agree to it; the account must hold the very ML-DSA key the vault was made with.
+#[inline(never)]
+fn link(relayer: &AccountInfo, state: &AccountInfo, done: &AccountInfo, vector: &AccountInfo) -> ProgramResult {
+    check_vector(vector)?;
+    if vector.try_borrow_data()?[VECTOR_KEY_HASH..] != state.try_borrow_data()?[LEAN_KEY_HASH..LEAN_KEY_HASH + 64] {
+        return Err(Fail::BadVector.into());
+    }
+    let short = Rent::get()?.minimum_balance(LINKED_LEN).saturating_sub(done.lamports());
+    if short > 0 {
+        Transfer { from: relayer, to: done, lamports: short }.invoke()?;
+    }
+    let number = u64_at(&done.try_borrow_data()?, 0);
+    done.resize(LINKED_LEN)?;
+    let record = state.try_borrow_data()?;
+    set_linked(done, number, &record[8..40], vector.key())
+}
+
+/// Approve an action of a linked vault. Two signatures: the vault key signs the transaction, and Vector's `Advance`
+/// in the same transaction proves the ML-DSA-44 key signed all of it, this instruction included.
+/// Accounts: [vault key (signer), done (writable), vector account, instructions sysvar].
+/// Data: state (32) | expiry slot u64 | fee u64 | action hash (32).
+#[inline(never)]
+fn approve(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
+    if data.len() != 80 {
+        return Err(Fail::BadInstruction.into());
+    }
+    let (done, _) = both_signatures(program_id, accounts, &data[..32])?;
+    let expiry = u64_at(data, 32);
+    if Clock::get()?.slot > expiry {
+        return Err(Fail::Expired.into());
+    }
+    let mut record = done.try_borrow_mut_data()?;
+    let number = u64_at(&record, L_NUMBER) + 1;
+    record[L_NUMBER..L_NUMBER + 8].copy_from_slice(&number.to_le_bytes());
+    record[L_EXPIRY..L_ACTION].copy_from_slice(&data[32..48]);
+    record[L_ACTION..L_ACTION + 32].copy_from_slice(&data[48..80]);
+    Ok(())
+}
+
+/// Close a linked vault for good: nothing is approved or run for it again. Same two signatures as an approval. Like
+/// the Lean `close`, it does not look at what the authority still holds, so move everything out first.
+/// Accounts: [vault key (signer), done (writable), vector account, instructions sysvar]. Data: state (32).
+#[inline(never)]
+fn close_linked(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
+    if data.len() != 32 {
+        return Err(Fail::BadInstruction.into());
+    }
+    let (done, _) = both_signatures(program_id, accounts, data)?;
+    let last = u64_at(&done.try_borrow_data()?, 0);
+    // No vault key and no vector account: no approval can ever pass, and none is waiting.
+    set_linked(done, last, &[0; 32], &[0; 32])
+}
+
+/// The two signatures of a linked vault: its vault key signs, and its Vector account's `Advance` is in the
+/// transaction. Returns the vault's `done` account.
+fn both_signatures<'a>(program_id: &Pubkey, accounts: &'a [AccountInfo], state: &[u8]) -> Result<(&'a AccountInfo, &'a AccountInfo), ProgramError> {
+    let [owner, done, vector, sysvar, ..] = accounts else { return Err(Fail::BadAccounts.into()) };
+    let (address, _) = find_program_address(&[b"done", state], program_id);
+    if done.key() != &address || !is_linked(program_id, done) {
+        return Err(Fail::BadAccounts.into());
+    }
+    check_vector(vector)?;
+    {
+        let record = done.try_borrow_data()?;
+        if !owner.is_signer() || owner.key()[..] != record[L_OWNER..L_OWNER + 32] || vector.key()[..] != record[L_VECTOR..L_VECTOR + 32] {
+            return Err(Fail::BadAccounts.into());
+        }
+    }
+    signed_by_vector(program_id, sysvar, vector)?;
+    Ok((done, vector))
+}
+
+/// That this very instruction is a top-level one, and that the same transaction has a Vector `Advance` listing the
+/// account. Vector fails the whole transaction unless the account's key signed every instruction of it.
+fn signed_by_vector(program_id: &Pubkey, sysvar: &AccountInfo, vector: &AccountInfo) -> ProgramResult {
+    let instructions = Instructions::try_from(sysvar)?;
+    let current = instructions.load_current_index() as usize;
+    // Called from another program, the instruction at this index would be that program's.
+    if instructions.load_instruction_at(current)?.get_program_id() != program_id {
+        return Err(Fail::NotSigned.into());
+    }
+    let mut index = 0;
+    while let Ok(ix) = instructions.load_instruction_at(index) {
+        if ix.get_program_id() == &VECTOR && ix.get_instruction_data().first() == Some(&0) {
+            let mut at = 0;
+            while let Ok(meta) = ix.get_account_meta_at(at) {
+                if &meta.key == vector.key() {
+                    return Ok(());
+                }
+                at += 1;
+            }
+        }
+        index += 1;
+    }
+    Err(Fail::NotSigned.into())
 }
 
 /// The address of a vault's checkpoint mode account, checked.
@@ -244,28 +444,22 @@ fn stays_in_vault(target: &AccountInfo, authority: &AccountInfo, inner: &[Accoun
 /// Note when an approved order was first seen. A later call for the same approval changes nothing.
 fn queue(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
     let [state, done, pq, ..] = accounts else { return Err(Fail::BadAccounts.into()) };
-    check_state(state)?;
+    let linked = check_vault(program_id, state, done)?;
     pq_bump(program_id, state, pq)?;
-    let (done_address, _) = find_program_address(&[b"done", state.key()], program_id);
-    if done.key() != &done_address || !done.is_owned_by(program_id) || done.data_len() != DONE_LEN || !pq_on(program_id, pq)? {
+    if !pq_on(program_id, pq)? {
         return Err(Fail::BadAccounts.into());
     }
-    let record = state.try_borrow_data()?;
-    if u64_at(&record, APPROVED) != 1 {
-        return Err(Fail::NotApproved.into());
-    }
-    let number = u64_at(&record, NONCE);
+    let (number, expiry, _, action) = approval(state, done, linked)?;
     if number <= u64_at(&done.try_borrow_data()?, 0) {
         return Err(Fail::AlreadyDone.into());
     }
     let clock = Clock::get()?;
-    if clock.slot > u64_at(&record, EXPIRY) {
+    if clock.slot > expiry {
         return Err(Fail::Expired.into());
     }
     let mut data = pq.try_borrow_mut_data()?;
-    let action = &record[ACTION..ACTION + 32];
-    if u64_at(&data, 8) != number || data[32..64] != *action {
-        data[32..64].copy_from_slice(action);
+    if u64_at(&data, 8) != number || data[32..64] != action {
+        data[32..64].copy_from_slice(&action);
         data[8..16].copy_from_slice(&number.to_le_bytes());
         data[16..24].copy_from_slice(&clock.slot.to_le_bytes());
         data[24..32].copy_from_slice(&clock.unix_timestamp.to_le_bytes());
@@ -273,9 +467,31 @@ fn queue(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
     Ok(())
 }
 
-/// Buy the vault its BBLX, then make the `done` account of its state. Anyone can pay for it.
+/// Buy a vault with a Lean state account its BBLX, then make the `done` account of its state. Anyone can pay for it.
 fn open(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
-    let [payer, state, done, system, buyer, wsol, token_program, bought, mint, jupiter, passing, burn_program, pool, pool_base, pool_quote, inner @ ..] = accounts else { return Err(Fail::BadAccounts.into()) };
+    let [_, state, ..] = accounts else { return Err(Fail::BadAccounts.into()) };
+    check_state(state)?;
+    buy_and_make(program_id, accounts, None, data)
+}
+
+/// Open a new vault that uses Vector from the start: no Lean state account. The state key signs, and the payer
+/// becomes the vault key. The accounts of `open`, with the vector account before those of the swap.
+fn open_linked(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
+    if accounts.len() < 16 || !accounts[1].is_signer() {
+        return Err(Fail::BadAccounts.into());
+    }
+    let vector = &accounts[15];
+    check_vector(vector)?;
+    buy_and_make(program_id, accounts, Some(vector), data)
+}
+
+/// The shared part: the opening buy, and the vault's `done` account.
+fn buy_and_make(program_id: &Pubkey, accounts: &[AccountInfo], vector: Option<&AccountInfo>, data: &[u8]) -> ProgramResult {
+    let [payer, state, done, system, buyer, wsol, token_program, bought, mint, jupiter, passing, burn_program, pool, pool_base, pool_quote, rest_accounts @ ..] = accounts else { return Err(Fail::BadAccounts.into()) };
+    let inner = match vector {
+        Some(_) => &rest_accounts[1..],
+        None => rest_accounts,
+    };
     if data.len() < 9 {
         return Err(Fail::BadInstruction.into());
     }
@@ -288,7 +504,6 @@ fn open(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramRe
     if !payer.is_signer() || system.key() != &pinocchio_system::ID || token_program.key() != &TOKEN_PROGRAM || jupiter.key() != &JUPITER {
         return Err(Fail::BadAccounts.into());
     }
-    check_state(state)?;
     let (address, bump) = find_program_address(&[b"done", state.key()], program_id);
     if done.key() != &address || done.is_owned_by(program_id) {
         return Err(Fail::BadAccounts.into());
@@ -370,12 +585,17 @@ fn open(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramRe
 
     let bump = [bump];
     let seeds = [Seed::from(b"done"), Seed::from(state.key()), Seed::from(&bump)];
-    let short = Rent::get()?.minimum_balance(DONE_LEN).saturating_sub(done.lamports());
+    let size = if vector.is_some() { LINKED_LEN } else { DONE_LEN };
+    let short = Rent::get()?.minimum_balance(size).saturating_sub(done.lamports());
     if short > 0 {
         Transfer { from: payer, to: done, lamports: short }.invoke()?;
     }
-    Allocate { account: done, space: DONE_LEN as u64 }.invoke_signed(&[Signer::from(&seeds)])?;
-    Assign { account: done, owner: program_id }.invoke_signed(&[Signer::from(&seeds)])
+    Allocate { account: done, space: size as u64 }.invoke_signed(&[Signer::from(&seeds)])?;
+    Assign { account: done, owner: program_id }.invoke_signed(&[Signer::from(&seeds)])?;
+    match vector {
+        Some(vector) => set_linked(done, 0, payer.key(), vector.key()),
+        None => Ok(()),
+    }
 }
 
 /// The pool's BBLX reserve and the SOL it prices against. A Pump AMM pool account names its two reserve accounts at
@@ -435,20 +655,18 @@ fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
     if !relayer.is_signer() || !relayer.is_writable() || system.key() != &pinocchio_system::ID {
         return Err(Fail::BadAccounts.into());
     }
-    check_state(state)?;
+    let linked = check_vault(program_id, state, done)?;
 
     let (address, bump) = find_program_address(&[b"gate", state.key()], program_id);
     if authority.key() != &address {
         return Err(Fail::BadAccounts.into());
     }
-    let (done_address, _) = find_program_address(&[b"done", state.key()], program_id);
-    if done.key() != &done_address || !done.is_owned_by(program_id) || done.data_len() != DONE_LEN {
-        return Err(Fail::BadAccounts.into());
-    }
     let pq_seed = [pq_bump(program_id, state, pq)?];
     // This program as the target is the checkpoint mode setting, never a call into itself.
     let setting = target.key() == program_id;
-    if setting && !(n == 0 && sol.is_none() && k == 0 && matches!(inner_data, [0] | [1])) {
+    // One byte 0 or 1 sets checkpoint mode; one byte 2 with the vector account moves the vault to Vector approvals.
+    let linking = setting && n == 1 && inner_data == [2] && !linked;
+    if setting && !(sol.is_none() && k == 0 && (linking || n == 0 && matches!(inner_data, [0] | [1]))) {
         return Err(Fail::BadSetting.into());
     }
 
@@ -471,38 +689,32 @@ fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
     let mut action = [0u8; 32];
     sha256_parts(&parts[..4 + 2 * n], &mut action);
 
-    let fee;
+    let (number, expiry, fee, approved) = approval(state, done, linked)?;
     {
-        let record = state.try_borrow_data()?;
-        if u64_at(&record, APPROVED) != 1 {
-            return Err(Fail::NotApproved.into());
-        }
-        let number = u64_at(&record, NONCE);
         let mut last = done.try_borrow_mut_data()?;
         if number <= u64_at(&last, 0) {
             return Err(Fail::AlreadyDone.into());
         }
-        let clock = Clock::get()?;
-        if clock.slot > u64_at(&record, EXPIRY) {
-            return Err(Fail::Expired.into());
+        // Used up before anything else runs (a failure below undoes it with the rest of the transaction).
+        last[..8].copy_from_slice(&number.to_le_bytes());
+    }
+    let clock = Clock::get()?;
+    if clock.slot > expiry {
+        return Err(Fail::Expired.into());
+    }
+    if action != approved {
+        return Err(Fail::WrongAction.into());
+    }
+    if pq_on(program_id, pq)?
+        && !(fee <= INSTANT_FEE && stays_in_vault(target, authority, &inner[..n], checks, inner_data, wrap, sol.map(|s| s.0))?)
+    {
+        let seen = pq.try_borrow_data()?;
+        if u64_at(&seen, 8) != number || seen[32..64] != action {
+            return Err(Fail::NotQueued.into());
         }
-        if action != record[ACTION..ACTION + 32] {
-            return Err(Fail::WrongAction.into());
+        if checkpoint_slot(latest)? <= u64_at(&seen, 16) && clock.unix_timestamp.saturating_sub(u64_at(&seen, 24) as i64) < FALLBACK_SECONDS {
+            return Err(Fail::NoCheckpointYet.into());
         }
-        if pq_on(program_id, pq)?
-            && !(u64_at(&record, FEE) <= INSTANT_FEE && stays_in_vault(target, authority, &inner[..n], checks, inner_data, wrap, sol.map(|s| s.0))?)
-        {
-            let seen = pq.try_borrow_data()?;
-            if u64_at(&seen, 8) != number || seen[32..64] != action {
-                return Err(Fail::NotQueued.into());
-            }
-            if checkpoint_slot(latest)? <= u64_at(&seen, 16) && clock.unix_timestamp.saturating_sub(u64_at(&seen, 24) as i64) < FALLBACK_SECONDS {
-                return Err(Fail::NoCheckpointYet.into());
-            }
-        }
-        fee = u64_at(&record, FEE);
-        // Used up before anything else runs.
-        last.copy_from_slice(&number.to_le_bytes());
     }
 
     let mut metas: [core::mem::MaybeUninit<AccountMeta>; MAX_INNER] = [const { core::mem::MaybeUninit::uninit() }; MAX_INNER];
@@ -531,7 +743,9 @@ fn execute(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> Progra
         }
     }
 
-    if setting {
+    if linking {
+        link(relayer, state, done, &inner[0])?;
+    } else if setting {
         set_mode(program_id, relayer, state, pq, pq_seed, inner_data[0])?;
     } else {
         slice_invoke_signed(&Instruction { program_id: target.key(), data: inner_data, accounts: metas }, &infos[..n], &[Signer::from(&seeds)])?;

@@ -9,3 +9,4 @@ lean/.lean-svm/
 tests/percolator/
 multisig/build/
 multisig/.lean-svm/
+tests/vector-bin/

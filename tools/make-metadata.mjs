@@ -48,6 +48,16 @@ const idl = {
         [arg('wrap', num('u64'), 'Lamports to wrap'), arg('unwrap', num('u8'), 'Unwrap after (1 yes)'), arg('order', rest, 'Floors, flags and instruction data')], 'Run an approved order'),
       ix('queue', 2, 'Notes when an approved order was first seen. Only needed while checkpoint mode is on.',
         [state, acct('done', false, false, 'Order counter', 'PDA ["done", state].'), acct('checkpointMode', true, false, 'Checkpoint mode', 'PDA ["pq", state].')], [], 'Queue an approved order'),
+      ix('approveWithVector', 3, 'Approves one action for a vault that uses Vector. The vault key signs, and the Vector Advance that the ML-DSA-44 key signed is in the same transaction.',
+        [acct('done', true, false, 'Vault record', 'PDA ["done", state].'), acct('vaultKey', false, true, 'Vault key', 'The vault\'s Ed25519 key.'),
+          acct('vector', false, false, 'Vector account', 'Holds the ML-DSA-44 public key.'), acct('instructions', false, false, 'Instructions sysvar', 'Used to find the Vector Advance.')],
+        [arg('state', rest, 'State address, expiry, fee and action hash')], 'Approve an order'),
+      ix('openWithVector', 4, 'Opens a new vault that uses Vector from the start. Same accounts as open, plus the Vector account; the state key signs.',
+        [acct('payer', true, true, 'Payer', 'Pays for the vault record.')], [arg('open', rest, 'Same data as open')], 'Open vault'),
+      ix('closeWithVector', 5, 'Ends a vault that uses Vector: no approval can pass afterwards.',
+        [acct('done', true, false, 'Vault record', 'PDA ["done", state].'), acct('vaultKey', false, true, 'Vault key', 'The vault\'s Ed25519 key.'),
+          acct('vector', false, false, 'Vector account', 'Holds the ML-DSA-44 public key.'), acct('instructions', false, false, 'Instructions sysvar', 'Used to find the Vector Advance.')],
+        [arg('state', rest, 'State address')], 'Close vault'),
     ],
   },
 }
@@ -66,6 +76,9 @@ const security = {
   auditors: ['None'],
 }
 
+// openWithVector takes open's accounts, with the Vector account after the pool reserves.
+const byName = n => idl.program.instructions.find(i => i.name === n)
+byName('openWithVector').accounts = [...byName('open').accounts, acct('vector', false, false, 'Vector account', 'Holds the ML-DSA-44 public key.')]
 writeFileSync(new URL('../program/idl.json', import.meta.url), JSON.stringify(idl, null, 2) + '\n')
 writeFileSync(new URL('../program/security.json', import.meta.url), JSON.stringify(security, null, 2) + '\n')
 

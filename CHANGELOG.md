@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Vector approvals: a vault can have ML-DSA-44 checked by Blueshift's Vector program. New executor instructions `approve` (3), `open` for such a vault (4) and `close` (5), and a setting order that moves an existing vault over (same address, same funds). The vault's record grows from 8 to 128 bytes; `execute` is unchanged. New vaults from the terminal tool use it. The Lean proofs do not cover this path. Tested in LiteSVM and on mainnet against a test copy of the executor; not yet on the main executor. The relayer must be updated with it. Not audited.
 - Terminal tool: `create` now finishes a half-made vault instead of asking for the full opening cost again.
 - Terminal tool (`npm run vault`, `tools/bloxvault.mjs`): make a vault, status, send, close and sweep, plus optional swap, Jupiter Perps, USDC bridge to X Layer, coin launch and creator fees, and a separate X Layer vault (`xlayer`: create, send, bridge back to Solana), tested on a local chain. Make, send, swap, and a perps long and close have been run with the tool on Solana mainnet. The 24 words are the same as in the app; the seed is kept encrypted with a password. Every order asks before it signs. Vault, send and swap are tested in LiteSVM.
 - `sdk/launch.mjs`: coins get an address ending in `BLoX` from the server, and creator fees are also collected after a coin graduates to PumpSwap.

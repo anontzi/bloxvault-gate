@@ -67,6 +67,17 @@ Opt-in per vault, off by default. When it is on, an approved order that moves fu
 
 Afterglow is experimental, unaudited and upgradeable, and on 1 January 2027 it had not finalized a checkpoint on mainnet. Until it does, every waiting order takes the full 24 hours. It only adds a wait: every order still needs the ML-DSA-44 approval. It does not protect a stolen key, and the swap rule trusts the minimum the signer chose. The executor on Solana mainnet was upgraded with this code on 1 January 2027. A test vault then ran [one send](https://solscan.io/tx/2ZXu4Aefx3KHGjVyK9gZxuRmzGSqYuYgM78WcK4e1wzeEsemrcavzJB5Jc1BPiD2KM4HrjASZko9e58apUZjWPGX), which shows in the history of Afterglow's [`Latest`](https://solscan.io/account/4CMuo1Av846ucgabiWVtL7Kyub6SGjhfXNz1RoZyfXMk) account because every order now reads it. Checkpoint mode itself has only been tested in LiteSVM with a made-up checkpoint account. It has not been turned on on mainnet, and it is not proven or audited. Clients need the new SDK: `execute` takes two more accounts.
 
+## Vector approvals (ML-DSA-44 through Blueshift's Vector)
+
+A vault can have its approvals checked by Blueshift's [Vector](https://github.com/blueshift-gg/vector) program and its [ML-DSA-44 verifier](https://github.com/blueshift-gg/vector-mldsa44) instead of the Lean program. Same 24 words, same vault address, same funds.
+
+- A new vault opens in about 3 transactions instead of about 24. An existing vault moves over with one order (`engine.upgrade`); it can not move back.
+- Each approval still needs both keys: the vault key signs the transaction, and a Vector `Advance` signed with ML-DSA-44 must be in it.
+- **The Lean proofs do not cover this path.** It trusts Vector and its verifier, which Blueshift can still upgrade and whose audit is not complete.
+- The relayer has to run this version before orders of such vaults can be run from the yard.
+
+Tested in LiteSVM (`tests/vector.test.mjs`, and the bridge in `tests/bridge.test.mjs`) with both Blueshift programs built from their deployed commits. Also run end to end on Solana mainnet against a separate test copy of the executor (`HmtArJy4i9LerodD1bKRbWRX2YhWzvTXBGat4mPUPgzf`), on 2 January 2027: open an old vault, [move it to Vector](https://solscan.io/tx/3XxnEbWJBeZZGU82VLVs2yyr9Ljz84XUCnuuzhYoW663GP62rmaxCjZwUWnCRhArDECK2hDv9MPWwDtgShvAJE2i), send, swap, USDC bridge, a Jupiter Perps long, close, then a new Vector vault with send, swap and close. Not run on mainnet: launch, checkpoint mode and orders run from the yard. **The main executor above does not have this yet.**
+
 ## Burn
 
 Every executed order burns 69 BBLX from the vault, enforced by the executor program. A vault holding less can not run an order until more is sent to it. The mint is set when the program is built (`GATE_BURN_MINT`). Closing does not burn.
@@ -90,6 +101,8 @@ An order can carry up to 4 floors: a token account of the vault, or the vault's 
 Accounts without a floor are not checked. What the instruction does with them is limited only by the instruction you signed.
 
 ## What is proven
+
+These proofs cover approvals made by the Lean program, not the [Vector path](#vector-approvals-ml-dsa-44-through-blueshifts-vector).
 
 `lean/GateProof.lean` proves, about the Lean program: an approval that succeeds passed both checks, the vault key signing the transaction and ML-DSA-44 verification.
 

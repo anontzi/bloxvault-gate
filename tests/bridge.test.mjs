@@ -18,6 +18,7 @@ import { decodePost, encodePost } from '../sdk/yard.mjs'
 import { giveBurnToken, BURN, ONE } from './burn.mjs'
 import { prepareOpen, BOUGHT } from './open.mjs'
 import * as cctp from '../sdk/cctp.mjs'
+import * as vec from '../sdk/vector.mjs'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { LEAN_TEST_ID as lean, GUARD_TEST_ID as guard, BURN_TEST_MINT } from './lean-id.mjs'
 
@@ -29,7 +30,7 @@ const posts = [], logs = []
 const yard = { async post(seed, text) { posts.push({ tx: 'post' + posts.length, time: 0, text }); return 'post' + (posts.length - 1) }, async read() { return [...posts].reverse() } }
 /** Post to the yard, then let one watcher pass run it. */
 const viaYard = async order => { const p = await order; const ran = await watch(); assert.equal(ran.length, 1, logs.join('\n')); return p }
-let svm, watch, executor, engine, keys, relayerKey, prepared, TOKEN, poolAuth, poolSol, poolTok
+let linked, svm, watch, executor, engine, keys, relayerKey, prepared, TOKEN, poolAuth, poolSol, poolTok
 const RENT = 2_039_280n
 function putMint(a, decimals) {
   const d = new Uint8Array(82); d[44] = decimals; d[45] = 1
@@ -87,6 +88,8 @@ before(async () => {
   svm.addProgramFromFile(lean, file('../lean/build/gate.so'))
   svm.addProgramFromFile(guard, file('../lean/build/guard.so'))
   svm.addProgramFromFile(executor, file('../program/target/deploy/bloxvault_gate.so'))
+  svm.addProgramFromFile(vec.VECTOR, file('vector-bin/vector_program.so'))
+  svm.addProgramFromFile(vec.MLDSA44, file('vector-bin/vector_mldsa44_program.so'))
   const scratch = (await generateKeyPairSigner()).address
   svm.setAccount({ address: scratch, data: new Uint8Array(gate.SCRATCH_LEN), executable: false, lamports: lamports(SOL), programAddress: lean, space: BigInt(gate.SCRATCH_LEN) })
   svm.warpToSlot(10n)
@@ -106,6 +109,7 @@ before(async () => {
     return { outAmount: String(BOUGHT), otherAmountThreshold: String(BOUGHT), swapInstruction: { programId: gate.JUPITER, data: Buffer.from(swap.data).toString('base64'), accounts: swap.accounts.map(a => ({ pubkey: a.address, isSigner: !!a.signer, isWritable: !!a.writable })) } }
   }
   engine = createVaultEngine({ config, chain, quote, yard })
+  linked = createVaultEngine({ config: { ...config, vector: true }, chain, quote, yard })
   watch = makeWatcher({ yard, relayer, chain, signer: relayerKey, network: 'devnet', lean, executor, guard, burnMint: BURN_TEST_MINT, wait: 0, log: m => logs.push(m) })
   // The test pool and the accounts the stand-in swap names.
   const vault = await engine.find(keys)
@@ -217,4 +221,18 @@ it('a changed post moves nothing', async () => {
   assert.equal((await watch()).length, 0)
   posts.at(-1).text = p.post
   assert.equal(held(), before)
+})
+
+it('after upgrading to Vector the same vault bridges, run by itself and from the yard', async () => {
+  svm.airdrop(keys.vaultKey.address, lamports(SOL))
+  svm.airdrop(vault.authority, lamports(SOL / 10n))
+  await giveBurnToken(svm, vault.authority, 1000n * ONE)
+  await linked.upgrade(keys)
+  assert.equal((await linked.find(keys)).linked, true)
+  for (const mode of ['self', 'yard']) {
+    const before = held()
+    const p = linked.bridge(keys, { domain: XLAYER, evm: EVM, amount: 5_000_000n, maxFee: 60_000n }, mode)
+    await (mode === 'yard' ? viaYard(p) : p)
+    assert.equal(before - held(), 5_000_000n, mode)
+  }
 })

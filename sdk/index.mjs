@@ -78,6 +78,34 @@ export const signOrder = (order, mldsaSecretKey) => ml_dsa44.sign(order, mldsaSe
 export const approveIx = ({ lean, state, scratch, vaultKey, expiry, fee = 0n, action, signature }) =>
   ({ programAddress: lean, data: concat([u64(expiry), u64(fee), actionHash(action), signature]), accounts: [rw(state), signs(vaultKey, false), rw(scratch)] })
 
+// ---- vaults approved through Blueshift's Vector (see vector.mjs) ----
+/** The size of a linked vault's `done` account, which then holds its approval too. */
+export const LINKED_LEN = 128
+
+/** A linked vault's record from its `done` account, or null if the vault is not linked. */
+export function readLinked(executor, account) {
+  if (!account || account.owner !== executor || account.data.length !== LINKED_LEN) return null
+  const d = account.data, v = new DataView(d.buffer, d.byteOffset)
+  return { done: v.getBigUint64(0, true), closed: d.subarray(8, 40).every(b => !b), number: v.getBigUint64(72, true), expiry: v.getBigUint64(80, true), fee: v.getBigUint64(88, true) }
+}
+
+const linkedAccounts = (done, vaultKey, vector) => [signs(vaultKey, false), rw(done), ro(vector), ro('Sysvar1nstructions1111111111111111111111111')]
+/** The approval of a linked vault. It counts only in a transaction the vault's Vector account signs. */
+export const approveLinkedIx = ({ executor, state, done, vaultKey, vector, expiry, fee = 0n, action }) =>
+  ({ programAddress: executor, accounts: linkedAccounts(done, vaultKey, vector), data: concat([[3], enc.encode(state), u64(expiry), u64(fee), actionHash(action)]) })
+export const closeLinkedIx = ({ executor, state, done, vaultKey, vector }) =>
+  ({ programAddress: executor, accounts: linkedAccounts(done, vaultKey, vector), data: concat([[5], enc.encode(state)]) })
+
+/** The order that moves a vault with a Lean state account to Vector approvals. */
+export const linkAction = (executor, vector) => ({ program: executor, accounts: [{ address: vector }], data: new Uint8Array([2]) })
+
+/** Open a new vault that is linked from the start: `openIx`, signed by the state key too, with the vector account. */
+export const openLinkedIx = ({ vector, stateKey, ...open }) => {
+  const ix = openIx({ ...open, state: stateKey.address })
+  const data = ix.data.slice(); data[0] = 4
+  return { programAddress: ix.programAddress, data, accounts: [ix.accounts[0], signs(stateKey, false), ...ix.accounts.slice(2, 15), ro(vector), ...ix.accounts.slice(15)] }
+}
+
 /** What ML-DSA signs to close the vault and send the state account's rent back to the vault key. */
 export const closeHash = ({ network, lean, state, nonce, expiry }) => shake256(concat([
   new TextEncoder().encode('bxclose1'), u64(network), enc.encode(lean), enc.encode(state), u64(nonce), u64(expiry),

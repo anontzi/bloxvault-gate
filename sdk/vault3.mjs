@@ -8,6 +8,7 @@ import {
 } from '@solana/kit'
 import { sha256 } from '@noble/hashes/sha2.js'
 import * as gate from './index.mjs'
+import * as vec from './vector.mjs'
 import { encodePost, decodePost, executionOf } from './yard.mjs'
 import { createAtaIx } from './client.mjs'
 import { bridgeAction, EVENT_LEN, USDC_MINT } from './cctp.mjs'
@@ -34,7 +35,9 @@ export async function keysFromSeed(seed) {
 export const ataOf = async (owner, mint, tokenProgram) =>
   (await getProgramDerivedAddress({ programAddress: gate.ATA_PROGRAM, seeds: [enc.encode(owner), enc.encode(tokenProgram), enc.encode(mint)] }))[0]
 
-/** config = { network, lean, executor, guard, scratch, burnMint, pool }. `yard` = { post(seed, text), read() }. */
+/** config = { network, lean, executor, guard, scratch, burnMint, pool, vector }. `yard` = { post(seed, text), read() }.
+ * `vector: true` once the executor knows Blueshift's Vector: new vaults then open with it (a few transactions instead
+ * of some twenty) and old ones can move to it with `upgrade`. */
 /** How long an order that waits for a checkpoint stays good: more than the 24 hour fallback even at 200 ms slots. */
 export const CHECKPOINT_SLOTS = 864_000n
 
@@ -61,6 +64,12 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
       const { authority, done } = await gate.addresses(executor, state)
       const { pq } = await gate.addresses(executor, state)
       const at = { index, stateKey, state, authority, done, pq, checkpoint: gate.readMode(executor, await chain.account(pq)).on }
+      // A linked vault keeps its approvals in `done`, and no longer needs a state account.
+      const linked = gate.readLinked(executor, await chain.account(done))
+      if (linked) {
+        if (linked.closed) continue
+        return { ...at, status: 'open', step: gate.PREPARE_STEPS, nonce: linked.number, linked: true }
+      }
       if (acc && acc.owner === lean && acc.data.length === gate.STATE_LEN) {
         const step = Number(u64le(acc.data, 56)), opened = !!(await chain.account(done))
         return { ...at, status: opened ? 'open' : 'opening', step, nonce: u64le(acc.data, 48) }
@@ -91,8 +100,27 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
   }
   const own = async (keys, instructions, { cu } = {}) => chain.send(await signed(keys, instructions, cu))
 
+  // ---- Vector: the ML-DSA key's own account ----
+  const vectorOf = keys => vec.vectorAddress(keys.mldsa.publicKey)
+  const readVector = async keys => vec.readVector(await chain.account(await vectorOf(keys)))
+  /** Create the key's Vector account if it is not there. One transaction, paid by the setup address. */
+  async function register(keys) {
+    if (await readVector(keys)) return
+    await own(keys, vec.registerIxs({ payer: keys.vaultKey, vector: await vectorOf(keys), publicKey: keys.mldsa.publicKey }), { cu: vec.REGISTER_CU })
+    if (!await readVector(keys)) throw new Error('the Vector account was not finished')
+  }
+  /** `instructions` with the ML-DSA key's Verify and Vector's Advance in front. */
+  async function withVector(keys, instructions) {
+    const account = await readVector(keys)
+    if (!account) throw new Error('this vault has no Vector account')
+    return vec.signedByVector({ vector: await vectorOf(keys), nonce: account.nonce, secretKey: keys.mldsa.secretKey,
+      feePayer: keys.vaultKey.address, validUntil: await chain.slot() + VALID_SLOTS, instructions })
+  }
+
   /** SOL the vault key needs before a new vault can be opened. */
-  async function openCost() {
+  async function openCost(keys) {
+    // With `keys`, a Vector account that a first try already paid for is not counted again.
+    if (config.vector) return (keys && await readVector(keys) ? 0n : await chain.rent(vec.VECTOR_LEN)) + await chain.rent(gate.LINKED_LEN) + await chain.rent(300) + gate.BUY_LAMPORTS + 15_000_000n
     const rent = await chain.rent(gate.STATE_LEN) + await chain.rent(8) + await chain.rent(300)
     return rent + gate.BUY_LAMPORTS + 15_000_000n   // accounts made and closed again while opening, and fees
   }
@@ -103,9 +131,15 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
     if (vault.status === 'open') return vault
     const { state, stateKey, authority, done } = vault
     const payer = keys.vaultKey
+    const viaVector = config.vector && vault.status === 'new'
     if (vault.status === 'new') {
       const need = await openCost(), have = await lamportsOf(payer.address)
-      if (have < need) throw Object.assign(new Error('not enough SOL to open the vault'), { need, have, address: payer.address })
+      // A first try may have paid for the Vector account already.
+      const paid = viaVector && await readVector(keys) ? await chain.rent(vec.VECTOR_LEN) : 0n
+      if (have < need - paid) throw Object.assign(new Error('not enough SOL to open the vault'), { need: need - paid, have, address: payer.address })
+    }
+    if (viaVector) { progress('create', 0); await register(keys) }
+    else if (vault.status === 'new') {
       progress('create', 0)
       const rent = await chain.rent(gate.STATE_LEN)
       const create = new Uint8Array(52), v = new DataView(create.buffer)
@@ -115,7 +149,7 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
         gate.initIx({ lean, state: stateKey, vaultKey: payer, network, mldsaPublicKey: keys.mldsa.publicKey })])
       vault = await find(keys)
     }
-    for (let step = vault.step; step < gate.PREPARE_STEPS; step++) {
+    for (let step = viaVector ? gate.PREPARE_STEPS : vault.step; step < gate.PREPARE_STEPS; step++) {
       progress('prepare', step)
       await own(keys, [gate.prepareIx({ lean, state, scratch })])
     }
@@ -132,10 +166,11 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
       // The exchange charges the buyer rent for an account of its own; what is left comes back in the same open.
       { programAddress: gate.SYSTEM_PROGRAM, data: fund, accounts: [{ address: payer.address, role: AccountRole.WRITABLE_SIGNER, signer: payer }, { address: buyer, role: AccountRole.WRITABLE }] },
     ])
-    await own(keys, [gate.openIx({
+    const opening = {
       executor, payer, state, done, buyer, wsol, passing, burn: { ...burn, account: vaultAccount }, pool: config.pool,
       swap: { data: b64(q.swapInstruction.data), accounts: q.swapInstruction.accounts.map(a => ({ address: address(a.pubkey), signer: a.isSigner, writable: a.isWritable })) },
-    })])
+    }
+    await own(keys, [viaVector ? gate.openLinkedIx({ ...opening, stateKey, vector: await vectorOf(keys) }) : gate.openIx(opening)])
     return find(keys)
   }
 
@@ -160,20 +195,27 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
     if (have < need) throw Object.assign(new Error('your setup address needs a little more SOL'), { need, have, address: keys.vaultKey.address })
   }
 
+  /** The approval: a Lean instruction, or for a linked vault one that a Vector Verify and Advance must go with.
+   * Returns a function that gives the instructions to send, with `rest` after them in the same transaction. */
   async function approved(keys, vault, action, fee, expiry) {
+    if (vault.linked) {
+      const approve = gate.approveLinkedIx({ executor, state: vault.state, done: vault.done, vaultKey: keys.vaultKey, vector: await vectorOf(keys), expiry, fee, action })
+      return (rest = []) => withVector(keys, [approve, ...rest])
+    }
     const digest = gate.orderHash({ network, lean, state: vault.state, nonce: vault.nonce, expiry, fee, action })
-    return gate.approveIx({ lean, scratch, state: vault.state, vaultKey: keys.vaultKey, expiry, fee, action, signature: gate.signOrder(digest, keys.mldsa.secretKey) })
+    const approve = gate.approveIx({ lean, scratch, state: vault.state, vaultKey: keys.vaultKey, expiry, fee, action, signature: gate.signOrder(digest, keys.mldsa.secretKey) })
+    return async (rest = []) => [approve, ...rest]
   }
 
   /** Carry an approved order out yourself: the setup address pays the network fee and gets the order's fee. */
-  async function runSelf(keys, post, first = []) {
+  async function runSelf(keys, post, approval) {
     const burn = await burnToken()
     const run = await executionOf({ post, payer: keys.vaultKey, executor, guard, burn, chain })
-    if (first.length) {
+    if (approval) {
       // One transaction when it fits, else the approval goes first.
-      const both = await signed(keys, [...first, ...run]).catch(() => null)
+      const both = await signed(keys, await approval(run)).catch(() => null)
       if (both && atob(both).length <= MAX_TX) return chain.send(both)
-      await own(keys, first); await wait()
+      await own(keys, await approval()); await wait()
     }
     return own(keys, run)
   }
@@ -196,9 +238,9 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
     const number = vault.nonce + 1n
     const text = encodePost({ network: config.network, state: vault.state, nonce: number, expiry, fee, action, create, extra })
     const approve = await approved(keys, vault, action, fee, expiry)
-    if (mode === 'self' && !waits) return { signature: await runSelf(keys, decodePost(text), [approve]), fee }
+    if (mode === 'self' && !waits) return { signature: await runSelf(keys, decodePost(text), approve), fee }
     // Queued in the same transaction, so the wait starts with the approval.
-    await own(keys, [approve, ...(waits ? [gate.queueIx({ executor, state: vault.state, done: vault.done, pq: vault.pq })] : [])])
+    await own(keys, await approve(waits ? [gate.queueIx({ executor, state: vault.state, done: vault.done, pq: vault.pq })] : []))
     const pending = { nonce: number, expiry, fee, post: text, ...(waits && { waits }) }
     if (mode === 'self') return pending
     try { return { ...pending, yardTx: await yard.post(keys.seed, text) } }
@@ -231,8 +273,14 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
   async function waiting(keys) {
     const vault = await find(keys)
     if (vault.status !== 'open') return null
-    const state = (await chain.account(vault.state)).data, record = await chain.account(vault.done)
-    if (u64le(state, 20608) !== 1n || u64le(record.data, 0) >= vault.nonce || await chain.slot() > u64le(state, 20616)) return null
+    const record = await chain.account(vault.done)
+    let approval = gate.readLinked(executor, record)
+    if (!approval) {
+      const state = (await chain.account(vault.state)).data
+      if (u64le(state, 20608) !== 1n) return null
+      approval = { expiry: u64le(state, 20616) }
+    }
+    if (u64le(record.data, 0) >= vault.nonce || await chain.slot() > approval.expiry) return null
     const seen = gate.readMode(executor, await chain.account(vault.pq))
     if (!seen.on) return { nonce: vault.nonce, ready: true }
     const queued = seen.number === vault.nonce, latest = gate.checkpointSlot(await chain.account(gate.AFTERGLOW_LATEST))
@@ -383,15 +431,56 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
   /** True while Jupiter's keeper has not filled or refused the request. */
   const perpPending = async request => !!(await chain.account(request))
 
+  /** What `upgrade` takes from the setup address: the Vector account's rent, the larger `done` account and fees.
+   * Closing the old state account afterwards gives its rent back. */
+  async function upgradeCost(keys) {
+    const vector = await readVector(keys) ? 0n : await chain.rent(vec.VECTOR_LEN)
+    return vector + await chain.rent(gate.LINKED_LEN) - await chain.rent(8) + SETUP_MIN
+  }
+
+  /** Move an open vault to Vector: same address, same funds. The order is approved the old way one last time. It
+   * burns 69 BBLX like any order. With checkpoint mode on it is queued, and `runPosted` carries it out later. */
+  async function upgrade(keys, progress = () => {}) {
+    const vault = await find(keys)
+    if (vault.status !== 'open') throw new Error('open the vault first')
+    if (vault.linked) return { done: true }
+    const need = await upgradeCost(keys), have = await lamportsOf(keys.vaultKey.address)
+    if (have < need) throw Object.assign(new Error('your setup address needs more SOL to upgrade'), { need, have, address: keys.vaultKey.address })
+    progress('register')
+    await register(keys)
+    progress('link')
+    return order(keys, gate.linkAction(executor, await vectorOf(keys)), { mode: 'self' })
+  }
+
+  /** After an upgrade, close the old Lean state account: its rent goes back to the vault key. */
+  async function reclaim(keys) {
+    const vault = await find(keys)
+    if (!vault.linked) throw new Error('upgrade the vault first')
+    const acc = await chain.account(vault.state)
+    if (!acc || acc.owner !== lean || acc.data.length !== gate.STATE_LEN) return false
+    await closeState(keys, vault.state, u64le(acc.data, 48))
+    return true
+  }
+  async function closeState(keys, state, nonce) {
+    const expiry = await chain.slot() + VALID_SLOTS
+    const digest = gate.closeHash({ network, lean, state, nonce, expiry })
+    await own(keys, [gate.closeIx({ lean, state, scratch, vaultKey: keys.vaultKey, expiry, signature: gate.signOrder(digest, keys.mldsa.secretKey) })])
+  }
+
   /** Close an emptied vault: its rent goes back to the vault key. */
   async function close(keys) {
     const vault = await find(keys)
     if (vault.status === 'new') throw new Error('there is no vault to close')
     const held = await holdings(vault)
     if (held.tokens.length || held.sol > 0n || held.bblx >= held.burnPerOrder) throw new Error('move everything out of the vault first')
-    const expiry = await chain.slot() + VALID_SLOTS
-    const digest = gate.closeHash({ network, lean, state: vault.state, nonce: vault.nonce, expiry })
-    await own(keys, [gate.closeIx({ lean, state: vault.state, scratch, vaultKey: keys.vaultKey, expiry, signature: gate.signOrder(digest, keys.mldsa.secretKey) })])
+    if (!vault.linked) return closeState(keys, vault.state, vault.nonce)
+    await reclaim(keys)
+    // The Vector account belongs to the key, not to one vault: it goes with the vault, and a later vault of the same
+    // words creates it again.
+    const vector = await vectorOf(keys)
+    await own(keys, await withVector(keys, [
+      gate.closeLinkedIx({ executor, state: vault.state, done: vault.done, vaultKey: keys.vaultKey, vector }),
+      vec.closeVectorIx({ vector, to: keys.vaultKey.address })]))
   }
 
   /** SOL sitting on the setup address (the vault key): what was sent to open, and the rent that came back. */
@@ -410,5 +499,5 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
 
   /** Send instructions that need no vault signature, paid by the setup address (collecting launch fees). */
   const fromSetup = async (keys, build) => { await setupCheck(keys); return own(keys, await build(keys.vaultKey)) }
-  return { fromSetup, find, hasAccount: async a => !!(await chain.account(a)), holdings, openCost, open, order, status, repost, runPosted, sendSol, sendToken, price, swap, bridge, bridgeCost, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint , setCheckpointMode, waiting, perps, perpsCost, perpOpen, perpClose, perpPending}
+  return { fromSetup, upgrade, upgradeCost, reclaim, find, hasAccount: async a => !!(await chain.account(a)), holdings, openCost, open, order, status, repost, runPosted, sendSol, sendToken, price, swap, bridge, bridgeCost, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint , setCheckpointMode, waiting, perps, perpsCost, perpOpen, perpClose, perpPending}
 }

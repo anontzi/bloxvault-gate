@@ -9,6 +9,7 @@ import {
   getBase64Encoder, getTransactionDecoder, getCompiledTransactionMessageDecoder, decompileTransactionMessage,
   partiallySignTransaction, getBase64EncodedWireTransaction,
 } from '@solana/kit'
+import { readLinked } from '../sdk/index.mjs'
 
 export class Refused extends Error {}
 const ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
@@ -50,9 +51,12 @@ export function makeRelayer({ chain, signer, lean, executor, minFee = 100_000n }
       if (approve.accounts[0].address !== state) throw new Refused('the approval is for another vault')
       fee = u64(approve.data, 8)
     } else {
-      const acc = await chain.account(state)
-      if (!acc || acc.owner !== lean || acc.data.length < FEE + 8 || u64(acc.data, APPROVED) !== 1n) throw new Refused('this vault has no approved order')
-      fee = u64(acc.data, FEE)
+      // The program checks that account 2 is the vault's `done`: a linked vault keeps its approval there.
+      const linked = readLinked(executor, await chain.account(execute.accounts[2].address))
+      const acc = linked ? null : await chain.account(state)
+      if (linked) fee = linked.fee
+      else if (!acc || acc.owner !== lean || acc.data.length < FEE + 8 || u64(acc.data, APPROVED) !== 1n) throw new Refused('this vault has no approved order')
+      else fee = u64(acc.data, FEE)
     }
 
     let rent = 0n

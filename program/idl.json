@@ -603,6 +603,501 @@
           "intent": "Queue an approved order",
           "interpolatedIntent": "Queue an approved order"
         }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "approveWithVector",
+        "docs": [
+          "Approves one action for a vault that uses Vector. The vault key signs, and the Vector Advance that the ML-DSA-44 key signed is in the same transaction."
+        ],
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "done",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "PDA [\"done\", state]."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault record"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vaultKey",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "The vault's Ed25519 key."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault key"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vector",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Holds the ML-DSA-44 public key."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vector account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "instructions",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Used to find the Vector Advance."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Instructions sysvar"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "defaultValue": {
+              "kind": "numberValueNode",
+              "number": 3
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "state",
+            "type": {
+              "kind": "bytesTypeNode"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "State address, expiry, fee and action hash"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Approve an order",
+          "interpolatedIntent": "Approve an order"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "openWithVector",
+        "docs": [
+          "Opens a new vault that uses Vector from the start. Same accounts as open, plus the Vector account; the state key signs."
+        ],
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "payer",
+            "isWritable": true,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "Pays for the order counter."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Payer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "state",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Owned by the Lean program; holds the approval."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault state"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "done",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "PDA [\"done\", state]."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Order counter"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "systemProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "System program."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "System program"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "buyer",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "PDA [\"buy\", state]; holds only the SOL being swapped."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Buyer"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "buyerWsol",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Token account of the buyer."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Buyer wrapped SOL"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "tokenProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Token program."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Token program"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vaultToken",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Token account of the vault."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault BBLX account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "burnMint",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "The token every order burns."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "BBLX mint"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "jupiter",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Jupiter program."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Jupiter"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "buyerToken",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Emptied into the vault and closed."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Buyer BBLX account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "burnTokenProgram",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Token program of BBLX."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "BBLX token program"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "pool",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Prices the opening buy."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "BBLX pool"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "poolBase",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Reserve of the pool."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Pool BBLX reserve"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "poolQuote",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Reserve of the pool."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Pool SOL reserve"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vector",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Holds the ML-DSA-44 public key."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vector account"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "defaultValue": {
+              "kind": "numberValueNode",
+              "number": 4
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "open",
+            "type": {
+              "kind": "bytesTypeNode"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "Same data as open"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Open vault",
+          "interpolatedIntent": "Open vault"
+        }
+      },
+      {
+        "kind": "instructionNode",
+        "name": "closeWithVector",
+        "docs": [
+          "Ends a vault that uses Vector: no approval can pass afterwards."
+        ],
+        "optionalAccountStrategy": "programId",
+        "accounts": [
+          {
+            "kind": "instructionAccountNode",
+            "name": "done",
+            "isWritable": true,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "PDA [\"done\", state]."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault record"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vaultKey",
+            "isWritable": false,
+            "isSigner": true,
+            "isOptional": false,
+            "docs": [
+              "The vault's Ed25519 key."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vault key"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "vector",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Holds the ML-DSA-44 public key."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Vector account"
+            }
+          },
+          {
+            "kind": "instructionAccountNode",
+            "name": "instructions",
+            "isWritable": false,
+            "isSigner": false,
+            "isOptional": false,
+            "docs": [
+              "Used to find the Vector Advance."
+            ],
+            "display": {
+              "kind": "instructionAccountDisplayNode",
+              "label": "Instructions sysvar"
+            }
+          }
+        ],
+        "arguments": [
+          {
+            "kind": "instructionArgumentNode",
+            "name": "discriminator",
+            "defaultValueStrategy": "omitted",
+            "type": {
+              "kind": "numberTypeNode",
+              "format": "u8",
+              "endian": "le"
+            },
+            "defaultValue": {
+              "kind": "numberValueNode",
+              "number": 5
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "skip": "always"
+            }
+          },
+          {
+            "kind": "instructionArgumentNode",
+            "name": "state",
+            "type": {
+              "kind": "bytesTypeNode"
+            },
+            "display": {
+              "kind": "structFieldDisplayNode",
+              "label": "State address"
+            }
+          }
+        ],
+        "discriminators": [
+          {
+            "kind": "fieldDiscriminatorNode",
+            "name": "discriminator",
+            "offset": 0
+          }
+        ],
+        "display": {
+          "kind": "instructionDisplayNode",
+          "intent": "Close vault",
+          "interpolatedIntent": "Close vault"
+        }
       }
     ]
   }
