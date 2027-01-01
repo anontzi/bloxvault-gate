@@ -76,7 +76,7 @@ A vault can have its approvals checked by Blueshift's [Vector](https://github.co
 - **The Lean proofs do not cover this path.** It trusts Vector and its verifier, which Blueshift can still upgrade and whose audit is not complete.
 - The relayer has to run this version before orders of such vaults can be run from the yard.
 
-Tested in LiteSVM (`tests/vector.test.mjs`, and the bridge in `tests/bridge.test.mjs`) with both Blueshift programs built from their deployed commits. Also run end to end on Solana mainnet against a separate test copy of the executor (`HmtArJy4i9LerodD1bKRbWRX2YhWzvTXBGat4mPUPgzf`), on 2 January 2027: open an old vault, [move it to Vector](https://solscan.io/tx/3XxnEbWJBeZZGU82VLVs2yyr9Ljz84XUCnuuzhYoW663GP62rmaxCjZwUWnCRhArDECK2hDv9MPWwDtgShvAJE2i), send, swap, USDC bridge, a Jupiter Perps long, close, then a new Vector vault with send, swap and close. Not run on mainnet: launch, checkpoint mode and orders run from the yard. **The main executor above does not have this yet.**
+Tested in LiteSVM (`tests/vector.test.mjs`, and the bridge in `tests/bridge.test.mjs`) with both Blueshift programs built from their deployed commits. Also run end to end on Solana mainnet against a separate test copy of the executor (`HmtArJy4i9LerodD1bKRbWRX2YhWzvTXBGat4mPUPgzf`), on 2 January 2027: open an old vault, [move it to Vector](https://solscan.io/tx/3XxnEbWJBeZZGU82VLVs2yyr9Ljz84XUCnuuzhYoW663GP62rmaxCjZwUWnCRhArDECK2hDv9MPWwDtgShvAJE2i), send, swap, USDC bridge, a Jupiter Perps long, close, then a new Vector vault with send, swap and close. The main executor above has had it since 2 January 2027; on it, a new Vector vault sent SOL through the yard, run by the live relayer. Not run on mainnet: launch and checkpoint mode.
 
 ## Burn
 
@@ -204,10 +204,10 @@ npm run build:standin   # the stand-in for Jupiter in the opening buy
 npm test
 ```
 
-For Solana mainnet, build with `--features mainnet`, which has the addresses built in. The executor on mainnet is a [verified build](https://verify.osec.io/status/9i9q7tvUqJ1gCASrXMGA9EGdweBS8AQpn6cwHYC2Fb4C) of commit `86a5b85` (the two Lean programs are not covered):
+For Solana mainnet, build with `--features mainnet`, which has the addresses built in. The executor on mainnet is a [verified build](https://verify.osec.io/status/9i9q7tvUqJ1gCASrXMGA9EGdweBS8AQpn6cwHYC2Fb4C) of commit `1943bce` (the two Lean programs are not covered):
 
 ```
-solana-verify verify-from-repo -um --program-id 9i9q7tvUqJ1gCASrXMGA9EGdweBS8AQpn6cwHYC2Fb4C https://github.com/anontzi/bloxvault-gate --commit-hash 86a5b85f74a4ad1803a59eaedc7f4cddbeaad30c --library-name bloxvault_gate --mount-path program --base-image solanafoundation/solana-verifiable-build:4.4.2 --arch v3 -- --features mainnet
+solana-verify verify-from-repo -um --program-id 9i9q7tvUqJ1gCASrXMGA9EGdweBS8AQpn6cwHYC2Fb4C https://github.com/anontzi/bloxvault-gate --commit-hash 1943bce0814001594aa592534d0447b6b26f3c76 --library-name bloxvault_gate --mount-path program --base-image solanafoundation/solana-verifiable-build:4.4.2 --arch v3 -- --features mainnet
 ```
 
 A verified build means the program matches the source. It is not an audit. For any other deploy, build the executor with `GATE_LEAN_ID` and `GATE_GUARD_ID` set to the addresses of the two Lean programs, `GATE_BURN_MINT` to BBLX and `GATE_BURN_POOL` to its pool. Whoever can upgrade any of the three programs can take the funds or switch off a check, so a program nobody can change needs all three upgrade authorities revoked.
