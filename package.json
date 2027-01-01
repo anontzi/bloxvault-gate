@@ -5,6 +5,7 @@
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
+    "vault": "node tools/bloxvault.mjs",
     "build:lean": "sh lean/build.sh",
     "build:program": "GATE_LEAN_ID=${GATE_LEAN_ID:-$(node tests/lean-id.mjs)} GATE_GUARD_ID=${GATE_GUARD_ID:-$(node tests/lean-id.mjs guard)} GATE_BURN_MINT=${GATE_BURN_MINT:-$(node tests/lean-id.mjs burn)} GATE_BURN_POOL=${GATE_BURN_POOL:-$(node tests/lean-id.mjs pool)} cargo build-sbf --arch v3 --manifest-path program/Cargo.toml",
     "test": "node --test tests/*.test.mjs",
@@ -17,6 +18,7 @@
   "dependencies": {
     "@noble/hashes": "^2.0.0",
     "@noble/post-quantum": "^0.5.0",
+    "viem": "2.58.18",
     "@solana/kit": "^8.7.0"
   },
   "devDependencies": {

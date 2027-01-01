@@ -22,6 +22,20 @@ All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5
 
 **First long** (31 December 2026): the same vault went long SOL, size $12 on $10.50 of USDC, at $62.40, and closed it. The vault [asked to open](https://solscan.io/tx/5TvbZ9bNHhWE7gRuAkRrG2XMtSX4yC7PQoXK74hCEenQC1E7aydboeepaRRcXkc8foaEKgG9Q53giVDKeTPFPTFV) and [asked to close](https://solscan.io/tx/3epUQMPiTbR94ZbsWsdft5UTACGpdmfAVzZsECmdTt1UiQpb4iyUS55LJFWg4CBQHQ82UA3ySNtymVC4mif7niXF), both ML-DSA signed, and Jupiter's keeper [filled the open](https://solscan.io/tx/5AthJoBZ2YapzYLPu35WSaNb2Swcc4XM6Kr7KHUv4kyxHp2kUuEM4HAWwN9Duo4FhmBUqXaGuSo6kRV159PaCbHK) and [the close](https://solscan.io/tx/2xAsTQQaUk8u24ZdjCMz8nj9Lsy1h1CJxQTMSSHppcZtYBjdHgzRpAXauR8r5Evh5wZRt47z9byvAg7p3g8ouJ7f). The vault's USDC went from 10.78 to 10.74, and it also paid a little SOL and 138 BBLX.
 
+## Use it from the terminal
+
+Node 20 or newer. A new vault costs about 0.09 SOL.
+
+```sh
+npm install
+npm run vault new        # or: npm run vault restore (your 24 words)
+npm run vault status     # shows where to send SOL
+npm run vault create
+npm run vault help
+```
+
+Three separate parts: the Solana vault (`status`, `create`, `send`, `close`, `sweep`), optional DeFi on Solana (`swap`, `perps`, `bridge`, `launch`, `fees`) and an optional second vault on X Layer (`xlayer`, `xlayer create`, `send`, `bridge`, `sweep`; gas in OKB). Every command that moves money shows what it will do and waits for `yes`. Full guide: <https://docs.brainblox.world/vault/terminal>
+
 ## BBLX is at the core
 
 - **Every new vault buys BBLX.** A vault runs no order until it is opened, and opening it swaps 0.02 SOL into BBLX through Jupiter, delivered to the vault.
@@ -34,7 +48,7 @@ The price check reads the Pump AMM pool account. If that layout changes, new vau
 
 ## Roadmap
 
-This is what has run on mainnet with test vaults and what has not. There is no app for any of it yet.
+This is what has run on mainnet with test vaults and what has not. The [terminal tool](#use-it-from-the-terminal) runs the vault and its DeFi commands.
 
 **First**
 1. Mainnet deploy (done: programs deployed, test orders run)
