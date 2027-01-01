@@ -19,6 +19,10 @@ export const ORDER_FEE = 1_000_000n          // a yard order pays this to whoeve
 export const YARD_SLOTS = 1500n              // how long a posted order stays good (about 10 minutes)
 export const SETUP_MIN = 1_000_000n          // SOL the setup address needs to send an approval (it stays rent exempt)
 export const SLIPPAGE_BPS = 100
+export const MAX_SLIPPAGE_BPS = 500
+/** Jupiter's "slippage tolerance exceeded" (6001), as the RPC reports it before or after sending. */
+export const isSlippage = e => /"Custom":6001\b|custom program error: 0x1771\b/i.test(String(e?.message))
+const priceMoved = () => Object.assign(new Error('the price moved too fast: nothing was swapped'), { priceMoved: true })
 const BURN = 69n, VALID_SLOTS = 150n, MAX_TX = 4096
 const enc = getAddressEncoder()
 const text = new TextEncoder()
@@ -327,14 +331,15 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
   }
 
   /** A price for swapping `amount` of `from` into `to` inside the vault. `gate.WSOL` stands for SOL. */
-  async function price(keys, from, to, amount) {
+  async function price(keys, from, to, amount, slippageBps = SLIPPAGE_BPS) {
+    if (!Number.isInteger(slippageBps) || slippageBps < 1 || slippageBps > MAX_SLIPPAGE_BPS) throw new Error('slippage can be at most 5%')
     const { authority } = await find(keys)
     let j
     for (const maxAccounts of ['30', '20']) {
-      j = await quote({ inputMint: from, outputMint: to, amount: String(amount), taker: authority, slippageBps: String(SLIPPAGE_BPS), maxAccounts, wrapAndUnwrapSol: 'false', transactionVersion: '1' })
+      j = await quote({ inputMint: from, outputMint: to, amount: String(amount), taker: authority, slippageBps: String(slippageBps), maxAccounts, wrapAndUnwrapSol: 'false', transactionVersion: '1' })
       if (j.swapInstruction.accounts.length <= 48) break
     }
-    return { from, to, amount, out: BigInt(j.outAmount), min: BigInt(j.otherAmountThreshold), route: (j.routePlan || []).map(r => r.swapInfo.label), build: j, at: Date.now() }
+    return { from, to, amount, slippageBps, out: BigInt(j.outAmount), min: BigInt(j.otherAmountThreshold), route: (j.routePlan || []).map(r => r.swapInfo.label), build: j, at: Date.now() }
   }
 
   async function swapAccounts(authority, from, to) {
@@ -387,6 +392,18 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
       instant = q.min > burned(to.mint) && floors.some(f => f.account === (solOut ? action.wsol : outAccount))
     }
     return order(keys, action, { create, mode, instant })
+  }
+
+  /** `swap`, and if the price moved past the limit, one more try at a new price with the same slippage. The new
+   * minimum may be at most 1% under the one first shown; `onRetry` gets the new price before it is sent. */
+  async function swapWithRetry(keys, q, mode, onRetry) {
+    try { return await swap(keys, q, mode) }
+    catch (e) { if (!isSlippage(e)) throw e }
+    const next = await price(keys, q.from, q.to, q.amount, q.slippageBps)
+    if (next.min * 100n < q.min * 99n) throw priceMoved()
+    await onRetry?.(next)
+    try { return await swap(keys, next, mode) }
+    catch (e) { throw isSlippage(e) ? priceMoved() : e }
   }
 
   // ---- Jupiter Perps, SOL market ----
@@ -499,5 +516,5 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
 
   /** Send instructions that need no vault signature, paid by the setup address (collecting launch fees). */
   const fromSetup = async (keys, build) => { await setupCheck(keys); return own(keys, await build(keys.vaultKey)) }
-  return { fromSetup, upgrade, upgradeCost, reclaim, find, hasAccount: async a => !!(await chain.account(a)), holdings, openCost, open, order, status, repost, runPosted, sendSol, sendToken, price, swap, bridge, bridgeCost, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint , setCheckpointMode, waiting, perps, perpsCost, perpOpen, perpClose, perpPending}
+  return { fromSetup, upgrade, upgradeCost, reclaim, find, hasAccount: async a => !!(await chain.account(a)), holdings, openCost, open, order, status, repost, runPosted, sendSol, sendToken, price, swap, swapWithRetry, bridge, bridgeCost, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint , setCheckpointMode, waiting, perps, perpsCost, perpOpen, perpClose, perpPending}
 }

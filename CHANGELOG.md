@@ -1,5 +1,9 @@
 # Changelog
 
+## Swaps: one retry, then your choice of slippage (2 January 2027, SDK)
+- A swap that fails because the price moved is tried once more at a new price with the same 1% limit. The new minimum can be at most 1% under the one first shown.
+- If it still fails, the caller can ask `price` for a wider limit, up to 5% (`swapWithRetry`, `isSlippage`, `MAX_SLIPPAGE_BPS`).
+
 ## Unreleased
 
 - Vector approvals: a vault can have ML-DSA-44 checked by Blueshift's Vector program. New executor instructions `approve` (3), `open` for such a vault (4) and `close` (5), and a setting order that moves an existing vault over (same address, same funds). The vault's record grows from 8 to 128 bytes; `execute` is unchanged. New vaults from the terminal tool use it. The Lean proofs do not cover this path. Tested in LiteSVM and on mainnet against a test copy of the executor. Live on the main executor since 2 January 2027, as a verified build of commit `1943bce`, with the relayer updated. Not audited.

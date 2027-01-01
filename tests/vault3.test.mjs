@@ -198,6 +198,34 @@ test('swap SOL into a token inside the vault and back again', async () => {
   assert.ok(bal(relayerKey.address) >= relayerBefore, 'the relayer is not out of pocket')
 })
 
+test('a swap that slips is tried once more, then stops; slippage is capped at 5%', async () => {
+  const send = chain.send
+  let slips = 0, retried = 0
+  chain.send = async w => { if (slips > 0) { slips--; throw new Error('the transaction failed: {"InstructionError":[4,{"Custom":6001}]}') } return send(w) }
+  try {
+    const vault = await engine.find(keys), tokens = async () => (await engine.holdings(vault)).tokens.map(t => [t.mint, t.amount])
+    const buy = () => engine.price(keys, gate.WSOL, TOKEN, SOL / 10n)
+    slips = 1
+    await engine.swapWithRetry(keys, await buy(), 'self', () => retried++)
+    assert.equal(retried, 1)
+    assert.deepEqual(await tokens(), [[TOKEN, SOL / 100n]], 'swapped once, on the second try')
+    slips = 2
+    await assert.rejects(engine.swapWithRetry(keys, await buy(), 'self'), e => e.priceMoved === true)
+    assert.deepEqual(await tokens(), [[TOKEN, SOL / 100n]], 'nothing swapped')
+    const q = await buy()
+    slips = 1
+    await assert.rejects(engine.swapWithRetry(keys, { ...q, min: q.min * 102n / 100n }, 'self'), e => e.priceMoved === true, 'a new price more than 1% lower is not sent by itself')
+    assert.equal(slips, 0)
+    assert.equal((await engine.price(keys, gate.WSOL, TOKEN, SOL / 10n, 500)).slippageBps, 500)
+    await assert.rejects(engine.price(keys, gate.WSOL, TOKEN, SOL / 10n, 501), /at most 5%/)
+    chain.send = async () => { throw new Error('something else') }
+    await assert.rejects(engine.swapWithRetry(keys, await buy(), 'self'), /something else/)
+    chain.send = send
+    await engine.swap(keys, await engine.price(keys, TOKEN, gate.WSOL, SOL / 100n), 'self')
+    assert.deepEqual(await tokens(), [])
+  } finally { chain.send = send }
+})
+
 test('checkpoint mode through the engine: sends wait, swaps do not', async () => {
   const to = (await generateKeyPairSigner()).address
   // LiteSVM's clock starts at 0; the engine compares the queue time with the real one.

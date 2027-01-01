@@ -191,6 +191,8 @@ First USDC bridge round trip on mainnet (31 December 2026): 1 USDC left the Sola
 
 `sdk/vault3.mjs` is what an app drives: both keys from the same 24 words, opening a vault (with its BBLX buy), sending SOL and tokens, swapping and closing, run by the owner or through the yard (`sdk/yard.mjs`). Opening costs the vault key about 0.075 SOL in the local test, most of it rent and the 0.02 SOL BBLX buy. A swap stays in the vault, and SOL left on the setup address can be taken back (`sweep`). `sdk/rpc.mjs` reads the chain over JSON-RPC. `node tools/build-web.mjs` bundles the engine for the browser into `web/bloxvault3.js` and the EVM client (`evm/browser.mjs`) into `web/bloxvault-evm.js`, both vendored by the Brainblox app. `sdk/perps.mjs` builds Jupiter Perps requests (long or short SOL, 1.1x to 5x, at least 10 USDC) and the engine sends them as ordinary orders; Jupiter's keeper fills or refuses each one in a later transaction. Long and short are tested on a local copy of mainnet with a stand-in keeper, and both have run on mainnet with Jupiter's keeper. Opening, sending, swapping, sweeping and closing are tested in LiteSVM with a stand-in for Jupiter (`tests/vault3.test.mjs`).
 
+Swaps ask Jupiter for 1% slippage. `swapWithRetry` tries a swap that slipped once more at a new price, whose minimum can be at most 1% under the first. If that fails too, an app can ask `price` for a wider limit, up to 5%. The terminal tool uses 1% and does not retry.
+
 ## Build and test
 
 Needs Node 20+, the Solana build tools and Lean (`elan`).
