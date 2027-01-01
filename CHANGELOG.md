@@ -4,6 +4,7 @@
 - Billboard program, SDK, tests and relayer storage for 20 slots paid in $BBLX, each with a locked Metaplex Core certificate.
 - The relayer serves ready coin addresses ending in `BLoX` (`GET /launch/mint`), which `launch` needs, and market caps in the coin list.
 - The platform share of creator fees and the billboard video fee go to the platform's own BloxVault, `HUV9A9SNTegBpe9oz2z618CHQu9AT8S27wXCLLAFRVaL`. The launch fee program was upgraded on mainnet for this, as a [verified build](https://verify.osec.io/status/CXFbtTkYgk9SHP5AL3jVm3BjacNtdCf2JGmKqndnsmVJ) of commit `deeb926`.
+- The certificates say "BrainBlox World", and the Jupiter certificate uses a dark badge.
 - The billboard program is on Solana mainnet at `DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v`, a [verified build](https://verify.osec.io/status/DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v) of the same commit. The board is not opened yet, so no slot can be rented. Not audited.
 
 ## Swaps: one retry, then your choice of slippage (2 January 2027, SDK)

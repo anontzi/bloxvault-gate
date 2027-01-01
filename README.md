@@ -160,7 +160,7 @@ Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), a liquidation
 
 ## Billboards
 
-Twenty billboard slots in Brainblox City, paid in $BBLX from a vault with one approval (`billboard/`, `sdk/billboard.mjs`). The program is on Solana mainnet at [`DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v`](https://solscan.io/account/DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v), a [verified build](https://verify.osec.io/status/DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v) of commit `deeb926`, upgradeable and not audited. The board is not opened yet, so no slot can be rented.
+Twenty billboard slots in BrainBlox World, paid in $BBLX from a vault with one approval (`billboard/`, `sdk/billboard.mjs`). The program is on Solana mainnet at [`DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v`](https://solscan.io/account/DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v), a [verified build](https://verify.osec.io/status/DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v) of commit `deeb926`, upgradeable and not audited. The board is not opened yet, so no slot can be rented.
 
 - Slot 1 is the videotron at the start point, slots 2 to 5 are videotrons, slots 6 to 20 are picture banners.
 - An empty slot costs 100,000 (slot 1), 50,000 (videotrons) or 25,000 BBLX (banners), all burned.

@@ -1,4 +1,4 @@
-// Billboard slots in Brainblox City, paid in BBLX from a vault with one approval.
+// Billboard slots in BrainBlox World, paid in BBLX from a vault with one approval.
 import { address, getAddressEncoder, getAddressDecoder, getProgramDerivedAddress } from '@solana/kit'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { ataOf } from './vault3.mjs'

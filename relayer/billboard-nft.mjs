@@ -30,7 +30,7 @@ export function nftRoutes({ dir, base, slots }) {
     const [, which, ext] = m, fail = () => json(502, { error: 'Could not make the certificate. Try again.' })
     if (which === 'collection') {
       if (ext === 'png') send(200, 'image/png', readFileSync(art('collection.png')))
-      else json(200, { name: 'BrainBlox Billboards', description: 'The 20 billboard slots of BrainBlox City, one certificate each.', image: `${base}/billboard/nft/collection.png`, external_url: 'https://brainblox.world' })
+      else json(200, { name: 'BrainBlox Billboards', description: 'The 20 billboard slots of BrainBlox World, one certificate each.', image: `${base}/billboard/nft/collection.png`, external_url: 'https://brainblox.world' })
       return true
     }
     const i = Number(which) - 1
@@ -39,10 +39,10 @@ export function nftRoutes({ dir, base, slots }) {
       const s = got.slots[i], version = s?.picture ? s.picture.slice(0, 8) : 'empty'
       json(200, {
         name: `BrainBlox Billboard #${i + 1}`,
-        description: `Certificate of ownership for billboard slot #${i + 1} in BrainBlox City. ${ABOUT}`,
+        description: `Certificate of ownership for billboard slot #${i + 1} in BrainBlox World. ${ABOUT}`,
         image: `${base}/billboard/nft/${i + 1}.png?v=${version}`,
         external_url: 'https://brainblox.world',
-        attributes: [{ trait_type: 'Slot', value: i + 1 }, { trait_type: 'Type', value: KIND(i) }, { trait_type: 'City', value: 'BrainBlox City' }],
+        attributes: [{ trait_type: 'Slot', value: i + 1 }, { trait_type: 'Type', value: KIND(i) }, { trait_type: 'World', value: 'BrainBlox World' }],
       })
     }, fail)
     return true
