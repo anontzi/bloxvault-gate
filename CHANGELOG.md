@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Terminal tool (`npm run vault`, `tools/bloxvault.mjs`): make a vault, status, send, close and sweep, plus optional swap, Jupiter Perps, USDC bridge to X Layer, coin launch and creator fees, and a separate X Layer vault (`xlayer`: create, send, bridge back to Solana), tested on a local chain. The 24 words are the same as in the app; the seed is kept encrypted with a password. Every order asks before it signs. Vault, send and swap are tested in LiteSVM; the tool itself has not sent a mainnet transaction yet.
+- Terminal tool: `create` now finishes a half-made vault instead of asking for the full opening cost again.
+- Terminal tool (`npm run vault`, `tools/bloxvault.mjs`): make a vault, status, send, close and sweep, plus optional swap, Jupiter Perps, USDC bridge to X Layer, coin launch and creator fees, and a separate X Layer vault (`xlayer`: create, send, bridge back to Solana), tested on a local chain. Make, send, swap, and a perps long and close have been run with the tool on Solana mainnet. The 24 words are the same as in the app; the seed is kept encrypted with a password. Every order asks before it signs. Vault, send and swap are tested in LiteSVM.
 - `sdk/launch.mjs`: coins get an address ending in `BLoX` from the server, and creator fees are also collected after a coin graduates to PumpSwap.
 - Launch: a Pump.fun coin from a vault with one order (`sdk/launch.mjs`). Creator fees go to a fee program (`launch-fees/`, on mainnet at `CXFbtTkYgk9SHP5AL3jVm3BjacNtdCf2JGmKqndnsmVJ`, upgradeable, not audited) that splits them 80% to the vault and 20% to the platform. The relayer can keep coin logos and files and list launched coins (`relayer/launch-files.mjs`). No coin has been launched on mainnet yet.
 - `evm/browser.mjs`: self-sign without a wallet on X Layer (`wordsWallet`) and with a wallet that can not switch chain (a separate gas account from the 24 words pays). Local tests only (`test/selfsign.mjs`).

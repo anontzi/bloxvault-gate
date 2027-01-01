@@ -192,7 +192,7 @@ export async function run(argv, { ask, say = console.log, env = process.env, dep
   if (command === 'create') {
     if (vault.status === 'open') return say(`The vault is already there: ${vault.authority}`)
     const cost = await engine.openCost(), have = await engine.setupBalance(keys)
-    if (have < cost) return say(`Send at least ${fmt(cost - have, 9)} more SOL to ${setup}, then run "create" again.`)
+    if (vault.status === 'new' && have < cost) return say(`Send at least ${fmt(cost - have, 9)} more SOL to ${setup}, then run "create" again.`)
     await confirm([['Make a vault', 'Solana mainnet'], ['Paid by', setup], ['Costs about', `${fmt(cost, 9)} SOL (rent, fees and a first 0.02 SOL of BBLX)`]])
     const opened = await engine.open(keys, (stage, i) => say(stage === 'create' ? 'Creating the account…' : stage === 'buy' ? 'Buying the first BBLX…' : `Preparing ${i + 1}/21…`))
     return say(`\nVault made. Deposit address: ${opened.authority}`)
