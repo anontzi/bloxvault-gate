@@ -5,7 +5,7 @@
 - The relayer serves ready coin addresses ending in `BLoX` (`GET /launch/mint`), which `launch` needs, and market caps in the coin list.
 - The platform share of creator fees and the billboard video fee go to the platform's own BloxVault, `HUV9A9SNTegBpe9oz2z618CHQu9AT8S27wXCLLAFRVaL`. The launch fee program was upgraded on mainnet for this, as a [verified build](https://verify.osec.io/status/CXFbtTkYgk9SHP5AL3jVm3BjacNtdCf2JGmKqndnsmVJ) of commit `deeb926`.
 - The certificates say "BrainBlox World", and the Jupiter certificate uses a dark badge.
-- The billboard program is on Solana mainnet at `DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v`, a [verified build](https://verify.osec.io/status/DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v) of the same commit. The board is not opened yet, so no slot can be rented. Not audited.
+- The billboard program is on Solana mainnet at `DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v`, a [verified build](https://verify.osec.io/status/DzJ4X7mrMsDsH9ZuqZnQSmxjsabcEqCQjjJGj2Mxd39v) of the same commit. The board was opened on 2 January 2027 with 20 empty slots (`CNi2L9s48Qv9FGFNuDrhpHXwixfecp45napRUN5rjZTz`), and all 20 certificates are made, in the collection `3nqtTTfJCYo4uwVsYgqustXath7QBgTUAJB1RMsjmSk3`. The web app has no billboard screen yet. Not audited.
 
 ## Swaps: one retry, then your choice of slippage (2 January 2027, SDK)
 - A swap that fails because the price moved is tried once more at a new price with the same 1% limit. The new minimum can be at most 1% under the one first shown.
