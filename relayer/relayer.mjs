@@ -16,6 +16,8 @@ import { createSolanaRpc, createKeyPairSignerFromBytes, getTransactionDecoder, g
 import { makeRelayer, Refused } from './core.mjs'
 import { makeWatcher } from './watch.mjs'
 import { edgenetYard, EDGENET } from '../sdk/yard.mjs'
+import { launchFiles } from './launch-files.mjs'
+import { isLaunched } from '../sdk/launch.mjs'
 
 const env = process.env
 const need = k => env[k] || (console.error(`set ${k}`), process.exit(1))
@@ -56,6 +58,10 @@ const RPC_METHODS = new Set(['getAccountInfo', 'getMultipleAccounts', 'getBalanc
   'getTokenAccountBalance', 'getSignaturesForAddress', 'getTransaction', 'getLatestBlockhash', 'getSlot', 'getSignatureStatuses', 'simulateTransaction', 'sendTransaction'])
 const QUOTE_KEYS = ['inputMint', 'outputMint', 'amount', 'taker', 'slippageBps', 'maxAccounts', 'wrapAndUnwrapSol', 'transactionVersion', 'destinationTokenAccount', 'dexes']
 
+// Logos, coin files and the coin list for launches, only when all three are set. LAUNCH_BASE is the public address ending in /launch.
+const files = env.LAUNCH_DIR && env.LAUNCH_BASE && env.LAUNCH_FEE_PROGRAM
+  ? launchFiles({ dir: env.LAUNCH_DIR, base: env.LAUNCH_BASE, check: coin => isLaunched(chain, { ...coin, feeProgram: env.LAUNCH_FEE_PROGRAM }) }) : null
+
 // One transaction at a time, so two orders of one vault never race.
 let queue = Promise.resolve()
 const serial = fn => (queue = queue.then(fn, fn))
@@ -68,6 +74,7 @@ if (env.YARD_WATCH !== '0') {
 }
 
 http.createServer(async (req, res) => {
+  if (files && req.url.startsWith('/launch/') && files(req, res, req.url.slice(7), String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim())) return
   const reply = (code, body) => {
     res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': req.headers['access-control-request-headers'] || 'content-type', 'access-control-max-age': '600' })
     res.end(json(body))

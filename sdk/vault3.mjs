@@ -408,5 +408,7 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
     return amount
   }
 
-  return { find, hasAccount: async a => !!(await chain.account(a)), holdings, openCost, open, order, status, repost, runPosted, sendSol, sendToken, price, swap, bridge, bridgeCost, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint , setCheckpointMode, waiting, perps, perpsCost, perpOpen, perpClose, perpPending}
+  /** Send instructions that need no vault signature, paid by the setup address (collecting launch fees). */
+  const fromSetup = async (keys, build) => { await setupCheck(keys); return own(keys, await build(keys.vaultKey)) }
+  return { fromSetup, find, hasAccount: async a => !!(await chain.account(a)), holdings, openCost, open, order, status, repost, runPosted, sendSol, sendToken, price, swap, bridge, bridgeCost, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint , setCheckpointMode, waiting, perps, perpsCost, perpOpen, perpClose, perpPending}
 }
