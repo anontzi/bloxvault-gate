@@ -3,10 +3,11 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
-    "test": "node build.mjs && node test/run.mjs && node test/attack.mjs && node test/yard.mjs"
+    "test": "node build.mjs && node test/run.mjs && node test/attack.mjs && node test/yard.mjs && node test/selfsign.mjs"
   },
   "type": "module",
   "devDependencies": {
+    "esbuild": "0.25.12",
     "@foundry-rs/anvil": "1.7.1",
     "@noble/hashes": "2.0.1",
     "@noble/post-quantum": "0.5.4",
