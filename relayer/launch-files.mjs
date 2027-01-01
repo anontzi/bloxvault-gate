@@ -3,18 +3,20 @@
 //   POST /launched    { mint, vault, uri }  lists a coin, after `check` has found it on chain
 //   GET  /coins       ?page=0&q=text&vault=address   the listed coins, newest first, 24 a page
 //   GET  /f/<name>    the picture or the coin file
+//   GET  /mint        a ready coin address ending in BLoX, with the one-time key that creates it
 // Listed coins are kept in coins.jsonl. A mint written on its own line in hidden.txt is left out of the list.
 // Files are named by the hash of their content, so an upload can never replace another one.
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync, appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { SUFFIX } from './mint-pool.mjs'
 
 const MAX_IMAGE = 1_000_000, MAX_BODY = 1_400_000, PER_HOUR = 10, MAX_FILES = 20_000, PAGE = 24
 const KINDS = { png: ['image/png', b => b.subarray(0, 4).toString('hex') === '89504e47'], jpg: ['image/jpeg', b => b.subarray(0, 3).toString('hex') === 'ffd8ff'], webp: ['image/webp', b => b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP'] }
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', json: 'application/json' }
 
 /** `dir` keeps the files, `base` is the public address of this handler (https://…/launch). */
-export function launchFiles({ dir, base, check, now = () => Date.now() }) {
+export function launchFiles({ dir, base, check, mints, caps, now = () => Date.now() }) {
   mkdirSync(dir, { recursive: true })
   const seen = new Map()   // address -> times of the last hour
   const index = join(dir, 'coins.jsonl'), lines = f => existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean) : []
@@ -22,6 +24,7 @@ export function launchFiles({ dir, base, check, now = () => Date.now() }) {
   async function list({ mint, vault, uri }) {
     const key = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
     if (!key.test(mint) || !key.test(vault) || typeof uri !== 'string' || !uri.startsWith(`${base}/f/`)) throw new Error('Not a coin from here.')
+    if (!mint.endsWith(SUFFIX)) throw new Error(`Coins launched here end in ${SUFFIX}.`)
     if (listed.has(mint)) return listed.get(mint)
     const file = /\/f\/([0-9a-f]{32}\.json)$/.exec(uri)
     if (!file || !existsSync(join(dir, file[1]))) throw new Error('Not a coin from here.')
@@ -31,12 +34,13 @@ export function launchFiles({ dir, base, check, now = () => Date.now() }) {
     listed.set(mint, coin); appendFileSync(index, JSON.stringify(coin) + '\n')
     return coin
   }
+  let mc
   function coins(params) {
     const q = (params.get('q') || '').trim().toLowerCase().slice(0, 44), vault = params.get('vault'), page = Math.max(0, Math.floor(Number(params.get('page'))) || 0)
     const hidden = new Set(lines(join(dir, 'hidden.txt')).map(l => l.trim()))
-    const all = [...listed.values()].reverse().filter(c => !hidden.has(c.mint) && (!vault || c.vault === vault)
+    const all = [...listed.values()].reverse().filter(c => c.mint.endsWith(SUFFIX) && !hidden.has(c.mint) && (!vault || c.vault === vault)
       && (!q || c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q) || c.mint.toLowerCase() === q))
-    return { coins: all.slice(page * PAGE, (page + 1) * PAGE), more: all.length > (page + 1) * PAGE }
+    return { coins: all.slice(page * PAGE, (page + 1) * PAGE).map(c => ({ ...c, ...mc?.(c.mint) })), bblx: mc?.bblx(), more: all.length > (page + 1) * PAGE }
   }
   const save = (bytes, ext) => {
     const name = `${createHash('sha256').update(bytes).digest('hex').slice(0, 32)}.${ext}`
@@ -59,6 +63,8 @@ export function launchFiles({ dir, base, check, now = () => Date.now() }) {
     return { uri: save(Buffer.from(JSON.stringify(about)), 'json'), image }
   }
 
+  mc = caps?.(() => [...listed.keys()].filter(m => m.endsWith(SUFFIX)))
+
   /** Handles a request whose path starts at `path`; returns false when it is not one of ours. */
   return function handle(req, res, path, ip = req.socket.remoteAddress) {
     const send = (code, type, body) => { res.writeHead(code, { 'content-type': type, 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'x-content-type-options': 'nosniff' }); res.end(body) }
@@ -67,6 +73,13 @@ export function launchFiles({ dir, base, check, now = () => Date.now() }) {
     if (file && req.method === 'GET') { const f = join(dir, file[1]); existsSync(f) ? send(200, TYPES[file[2]], readFileSync(f)) : json(404, { error: 'not found' }); return true }
     const [route, query] = path.split('?')
     if (route === '/coins' && req.method === 'GET') { json(200, coins(new URLSearchParams(query))); return true }
+    if (route === '/mint' && req.method === 'GET') {
+      const who = route + ip, recent = (seen.get(who) || []).filter(t => now() - t < 3_600_000)
+      if (recent.length >= PER_HOUR) { json(429, { error: 'Too many launches. Try again in an hour.' }); return true }
+      const key = mints?.take()
+      if (!key) { json(503, { error: 'Coin addresses are still being prepared. Try again in a few minutes.' }); return true }
+      seen.set(who, [...recent, now()]); json(200, key); return true
+    }
     if (route !== '/coin' && route !== '/launched') return false
     if (req.method === 'OPTIONS') { send(204, 'text/plain', ''); return true }
     if (req.method !== 'POST') return false

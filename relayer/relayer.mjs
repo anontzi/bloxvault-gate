@@ -17,6 +17,11 @@ import { makeRelayer, Refused } from './core.mjs'
 import { makeWatcher } from './watch.mjs'
 import { edgenetYard, EDGENET } from '../sdk/yard.mjs'
 import { launchFiles } from './launch-files.mjs'
+import { billboardFiles } from './billboard-files.mjs'
+import { board, rewards as billboardRewards } from '../sdk/billboard.mjs'
+import { mintPool } from './mint-pool.mjs'
+import { marketCaps } from './market-cap.mjs'
+import { join } from 'node:path'
 import { isLaunched } from '../sdk/launch.mjs'
 
 const env = process.env
@@ -54,13 +59,47 @@ const chain = {
 }
 const relayer = makeRelayer({ chain, signer, lean, executor, minFee: MIN_FEE })
 
+// The Metaplex Core NFTs an address owns, for the game's My Vault panel. Only the name and metadata link are read
+// from chain; the browser fetches the metadata itself, so this server never opens a link that a stranger chose.
+const CORE = 'CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d'
+const nftCache = new Map()
+async function coreAssets(owner, rpcUrl) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(owner || '')) throw new Refused('that is not an address')
+  const hit = nftCache.get(owner)
+  if (hit && Date.now() - hit.at < 30_000) return hit.list
+  const r = await fetch(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getProgramAccounts',
+    params: [CORE, { encoding: 'base64', filters: [{ memcmp: { offset: 0, bytes: '2' } }, { memcmp: { offset: 1, bytes: owner } }] }] }) })
+  const j = await r.json()
+  if (j.error) throw new Error('the RPC could not list NFTs')
+  const list = j.result.slice(0, 60).flatMap(a => {
+    try {
+      const d = Buffer.from(a.account.data[0], 'base64')
+      let at = 33; at += d[at] === 0 ? 1 : 33                                  // update authority
+      const text = () => { const n = d.readUInt32LE(at); at += 4; const t = d.toString('utf8', at, at + n); at += n; return t }
+      return [{ asset: a.pubkey, name: text().slice(0, 64), uri: text().slice(0, 300) }]
+    } catch { return [] }
+  })
+  if (nftCache.size > 500) nftCache.clear()
+  nftCache.set(owner, { at: Date.now(), list })
+  return list
+}
+
 const RPC_METHODS = new Set(['getAccountInfo', 'getMultipleAccounts', 'getBalance', 'getMinimumBalanceForRentExemption', 'getTokenSupply', 'getTokenAccountsByOwner',
   'getTokenAccountBalance', 'getSignaturesForAddress', 'getTransaction', 'getLatestBlockhash', 'getSlot', 'getSignatureStatuses', 'simulateTransaction', 'sendTransaction'])
 const QUOTE_KEYS = ['inputMint', 'outputMint', 'amount', 'taker', 'slippageBps', 'maxAccounts', 'wrapAndUnwrapSol', 'transactionVersion', 'destinationTokenAccount', 'dexes']
 
+async function usd(mint) {
+  const r = await fetch(`https://api.jup.ag/price/v3?ids=${mint}`, env.JUPITER_API_KEY ? { headers: { 'x-api-key': env.JUPITER_API_KEY } } : {})
+  const price = (await r.json())?.[mint]?.usdPrice
+  if (!price) throw new Error(`no price for ${mint}`)
+  return price
+}
+
 // Logos, coin files and the coin list for launches, only when all three are set. LAUNCH_BASE is the public address ending in /launch.
 const files = env.LAUNCH_DIR && env.LAUNCH_BASE && env.LAUNCH_FEE_PROGRAM
-  ? launchFiles({ dir: env.LAUNCH_DIR, base: env.LAUNCH_BASE, check: coin => isLaunched(chain, { ...coin, feeProgram: env.LAUNCH_FEE_PROGRAM }) }) : null
+  ? launchFiles({ dir: env.LAUNCH_DIR, base: env.LAUNCH_BASE,
+      caps: coins => marketCaps({ chain, coins, usd, file: join(env.LAUNCH_DIR, 'peaks.json'), log: m => console.log(m) }),
+      mints: mintPool({ dir: join(env.LAUNCH_DIR, 'mints'), size: Number(env.MINT_POOL) || 50, threads: Number(env.MINT_THREADS) || 2, log: m => console.log(m) }), check: coin => isLaunched(chain, { ...coin, feeProgram: env.LAUNCH_FEE_PROGRAM }) }) : null
 
 // One transaction at a time, so two orders of one vault never race.
 let queue = Promise.resolve()
@@ -73,7 +112,12 @@ if (env.YARD_WATCH !== '0') {
   loop()
 }
 
+// Billboards, only when all three are set. BILLBOARD_BASE is the public address of this relayer.
+const boards = env.BILLBOARD_DIR && env.BILLBOARD_BASE && env.BILLBOARD_PROGRAM
+  ? billboardFiles({ dir: env.BILLBOARD_DIR, base: env.BILLBOARD_BASE, board: () => board(chain, env.BILLBOARD_PROGRAM), rewards: owner => billboardRewards(chain, env.BILLBOARD_PROGRAM, owner) }) : null
+
 http.createServer(async (req, res) => {
+  if (boards && boards(req, res, req.url, String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim())) return
   if (files && req.url.startsWith('/launch/') && files(req, res, req.url.slice(7), String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').pop().trim())) return
   const reply = (code, body) => {
     res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': req.headers['access-control-request-headers'] || 'content-type', 'access-control-max-age': '600' })
@@ -91,6 +135,7 @@ http.createServer(async (req, res) => {
       if (!r.ok || !j.swapInstruction) throw new Refused(j.error || j.message || 'Jupiter has no route for this right now')
       return reply(200, j)
     }
+    if (req.method === 'GET' && url.pathname === '/nfts') return reply(200, { nfts: await coreAssets(url.searchParams.get('owner'), rpcUrl) })
     if (req.method !== 'POST') return reply(404, { error: 'not found' })
     let raw = ''
     for await (const c of req) { raw += c; if (raw.length > 16_384) throw new Refused('request too large') }

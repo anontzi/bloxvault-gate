@@ -9,6 +9,8 @@
     "build:lean": "sh lean/build.sh",
     "build:program": "GATE_LEAN_ID=${GATE_LEAN_ID:-$(node tests/lean-id.mjs)} GATE_GUARD_ID=${GATE_GUARD_ID:-$(node tests/lean-id.mjs guard)} GATE_BURN_MINT=${GATE_BURN_MINT:-$(node tests/lean-id.mjs burn)} GATE_BURN_POOL=${GATE_BURN_POOL:-$(node tests/lean-id.mjs pool)} cargo build-sbf --arch v3 --manifest-path program/Cargo.toml",
     "test": "node --test tests/*.test.mjs",
+    "build:billboard": "cargo build-sbf --arch v3 --manifest-path billboard/Cargo.toml",
+    "build:billboard:test": "BILLBOARD_PLATFORM=DHnvcjCBZPgGnQ5MwrCRchqVeEf3q5oF6h4zhFAy5Uic cargo build-sbf --arch v3 --manifest-path billboard/Cargo.toml",
     "build:noop": "cargo build-sbf --arch v3 --manifest-path tests/noop/Cargo.toml",
     "build:standin": "cargo build-sbf --arch v3 --manifest-path tests/jup-standin/Cargo.toml"
   },
@@ -19,7 +21,8 @@
     "@noble/hashes": "^2.0.0",
     "@noble/post-quantum": "^0.5.0",
     "viem": "2.58.18",
-    "@solana/kit": "^8.7.0"
+    "@solana/kit": "^8.7.0",
+    "sharp": "^0.34.5"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",

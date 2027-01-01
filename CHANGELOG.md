@@ -1,5 +1,10 @@
 # Changelog
 
+## Billboards and launch relayer (2 January 2027, not deployed)
+- Billboard program, SDK, tests and relayer storage for 20 slots paid in $BBLX, each with a locked Metaplex Core certificate.
+- The relayer serves ready coin addresses ending in `BLoX` (`GET /launch/mint`), which `launch` needs, and market caps in the coin list.
+- The platform share of creator fees and the billboard video fee go to the platform's own BloxVault, `HUV9A9SNTegBpe9oz2z618CHQu9AT8S27wXCLLAFRVaL`. The launch fee program needs an upgrade for this.
+
 ## Swaps: one retry, then your choice of slippage (2 January 2027, SDK)
 - A swap that fails because the price moved is tried once more at a new price with the same 1% limit. The new minimum can be at most 1% under the one first shown.
 - If it still fails, the caller can ask `price` for a wider limit, up to 5% (`swapWithRetry`, `isSlippage`, `MAX_SLIPPAGE_BPS`).

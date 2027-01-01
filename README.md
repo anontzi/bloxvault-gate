@@ -158,6 +158,20 @@ Native SOL: the executor wraps it before the swap and unwraps it after, in the s
 
 Not tested yet: Helius Privacy Rings (see [DESIGN.md](DESIGN.md)), a liquidation on Jupiter Perps, a request the keeper turns down, or Percolator on a live network. On mainnet one swap pair (SOL to USDC) has run; the other pairs above ran on the copy only.
 
+## Billboards
+
+Twenty billboard slots in Brainblox City, paid in $BBLX from a vault with one approval (`billboard/`, `sdk/billboard.mjs`). Not deployed.
+
+- Slot 1 is the videotron at the start point, slots 2 to 5 are videotrons, slots 6 to 20 are picture banners.
+- An empty slot costs 100,000 (slot 1), 50,000 (videotrons) or 25,000 BBLX (banners), all burned.
+- A rented slot can be taken over for 1.25x the price last paid (`p`). The previous owner gets 1.12 `p` at once, everyone who owned the slot before them shares 0.05 `p` equally, and the rest is burned. With no former owner yet, that 0.05 `p` is burned too. Former owners claim their share themselves.
+- Any slot can take a picture or an MP4 (up to 10 seconds and 3 MB). A slot taken with a video also pays 0.1 SOL to the platform vault. The address is built into the program.
+- Each slot has one certificate, a Metaplex Core asset in the collection "BrainBlox Billboards", held by whoever has the slot. A takeover moves it. It is frozen: its owner cannot transfer or sell it. Certificates can be made before the first rent (`certifyInstruction`); the board holds them and hands each to its first owner. Their starting pictures are in `relayer/nft/`.
+- The payment writes a hash of the banner, video, title, description and X username into the slot, and the relayer shows only the upload with that hash (`relayer/billboard-files.mjs`). The same server gives each certificate its metadata and picture, with the banner on it (`relayer/billboard-nft.mjs`).
+- Relayer settings: `BILLBOARD_DIR`, `BILLBOARD_BASE` (public address of the relayer) and `BILLBOARD_PROGRAM`. A hash written in `BILLBOARD_DIR/hidden.txt` is not shown.
+
+Build for a deploy with `npm run build:billboard`; the video fee goes to the platform's BloxVault `HUV9A9SNTegBpe9oz2z618CHQu9AT8S27wXCLLAFRVaL`, set in `billboard/src/lib.rs`. For the tests: `npm run build:billboard:test`, plus a Metaplex Core build at `tests/core/mpl_core_program.so` (`cargo build-sbf --arch v3` in `programs/mpl-core` of metaplex-foundation/mpl-core).
+
 ## Relayer
 
 `relayer/relayer.mjs` pays Solana's fee for an order and is paid the fee signed in it, so a vault needs no SOL outside itself to run one. It signs only as fee payer: an approval and its execution (or the execution alone, when the owner approved earlier), plus token accounts to create. Its address may appear nowhere else in the transaction, and the order's fee must cover the cost. `sdk/client.mjs` builds these transactions. Tested in LiteSVM (`tests/relayer.test.mjs`), not yet run against a live network.

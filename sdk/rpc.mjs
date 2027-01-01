@@ -16,6 +16,14 @@ export function rpcChain(url, { fetch: f = (...a) => fetch(...a), pause = 1000 }
       const { value } = await call('getAccountInfo', [a, { encoding: 'base64', ...confirmed }])
       return value && { data: bytes(value.data[0]), owner: value.owner, lamports: BigInt(value.lamports) }
     },
+    async accounts(list) {
+      const out = []
+      for (let i = 0; i < list.length; i += 100) {
+        const { value } = await call('getMultipleAccounts', [list.slice(i, i + 100), { encoding: 'base64', ...confirmed }])
+        out.push(...value.map(v => v && { data: bytes(v.data[0]), owner: v.owner, lamports: BigInt(v.lamports) }))
+      }
+      return out
+    },
     rent: async size => BigInt(await call('getMinimumBalanceForRentExemption', [size])),
     used: async a => (await call('getSignaturesForAddress', [a, { limit: 1, ...confirmed }])).length > 0,
     slot: async () => BigInt(await call('getSlot', [confirmed])),

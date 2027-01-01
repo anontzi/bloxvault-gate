@@ -21,7 +21,7 @@ default_allocator!();
 default_panic_handler!();
 
 /// Where the platform's share goes. Set at build time.
-const PLATFORM: Pubkey = pinocchio_pubkey::pubkey!("AvXkkxsFTniRzcDkRGi7jbmyqncrwbFuY3LdDSCb6n6n");
+const PLATFORM: Pubkey = pinocchio_pubkey::pubkey!("HUV9A9SNTegBpe9oz2z618CHQu9AT8S27wXCLLAFRVaL");
 const VAULT_BPS: u128 = 8_000;
 
 fn process(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {

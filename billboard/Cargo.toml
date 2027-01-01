@@ -1,0 +1,25 @@
+[package]
+name = "brainblox-billboard"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Twenty billboard slots paid in $BBLX: burned on entry, and taken over for 1.25x the last price."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pinocchio = "0.9"
+pinocchio-system = "0.3"
+pinocchio-pubkey = "0.3"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+overflow-checks = true
+
+[workspace]

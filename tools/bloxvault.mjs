@@ -27,7 +27,7 @@ export const MAINNET = {
   pool: { address: 'Ek2LqUWXzBt3rLu7W8qZo5GBq8Piz2KKPv8qhrLesTKX', base: 'GMos6VveSZsqH51HcFTCScLDzA3wVB1xcJT3AfuFj4jE', quote: '7gxKf98yiPLqVYhfXRV6J9zJ6UNTXQGKvpP5t4ca3WyE' },
   usdcMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   feeProgram: 'CXFbtTkYgk9SHP5AL3jVm3BjacNtdCf2JGmKqndnsmVJ',
-  platform: 'AvXkkxsFTniRzcDkRGi7jbmyqncrwbFuY3LdDSCb6n6n',
+  platform: 'HUV9A9SNTegBpe9oz2z618CHQu9AT8S27wXCLLAFRVaL',
 }
 const RELAYER = 'https://relay.brainblox.world/v3'
 const LAUNCH_FILES = 'https://vault-relay.brainblox.world/launch'   // coin pictures, the coin list and addresses ending in BLoX
