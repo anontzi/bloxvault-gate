@@ -1,5 +1,9 @@
 # Changelog
 
+## 2 January 2027: one top-up to start a vault
+
+- `create` asks for 0.11 SOL and moves 0.02 SOL into the new vault.
+
 ## Billboards and launch relayer (2 January 2027)
 - Billboard program, SDK, tests and relayer storage for 20 slots paid in $BBLX, each with a locked Metaplex Core certificate.
 - The relayer serves ready coin addresses ending in `BLoX` (`GET /launch/mint`), which `launch` needs, and market caps in the coin list.

@@ -24,7 +24,7 @@ All three are still upgradeable by `6rjc3rAL6TwtTkS1daiUwXkXuA1jhHSSVvwnVvaBBym5
 
 ## Use it from the terminal
 
-Node 20 or newer. A new vault costs about 0.09 SOL.
+Node 20 or newer. A new vault takes one top-up of 0.11 SOL: rent, 0.02 SOL of BBLX, 0.02 SOL into the vault, and the rest stays at the setup address for fees.
 
 ```sh
 npm install

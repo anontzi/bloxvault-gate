@@ -180,10 +180,12 @@ export async function run(argv, { ask, say = console.log, env = process.env, dep
   const decimalsOf = async mint => mint === WSOL ? 9 : (await engine.tokenInfo(mint)).decimals
   const nameOf = mint => mint === WSOL ? 'SOL' : mint === config.usdcMint ? 'USDC' : mint === config.burnMint ? 'BBLX' : mint
   const burns = '69 BBLX burned'
+  // One top-up covers opening, 0.02 SOL in the vault and some fees at the setup address.
+  const VAULT_SOL = 20_000_000n, topUp = cost => cost < 110_000_000n ? 110_000_000n : cost
 
   if (command === 'status') {
     say(`Setup address  ${setup}   (${fmt(await engine.setupBalance(keys), 9)} SOL, pays network fees)`)
-    if (vault.status !== 'open') return say(`Vault          not made yet. Send at least ${fmt(await engine.openCost(), 9)} SOL to the setup address, then run "create".`)
+    if (vault.status !== 'open') return say(`Vault          not made yet. Send ${fmt(topUp(await engine.openCost()), 9)} SOL to the setup address, then run "create".`)
     const h = await engine.holdings(vault)
     say(`Vault address  ${vault.authority}   (deposit here)`)
     say(`\n  SOL   ${fmt(h.sol, 9)}\n  BBLX  ${fmt(h.bblx, 6)}   (${h.bblx / h.burnPerOrder} orders left)`)
@@ -192,10 +194,20 @@ export async function run(argv, { ask, say = console.log, env = process.env, dep
   }
   if (command === 'create') {
     if (vault.status === 'open') return say(`The vault is already there: ${vault.authority}`)
-    const cost = await engine.openCost(keys), have = await engine.setupBalance(keys)
+    const cost = vault.status === 'new' ? topUp(await engine.openCost(keys)) : await engine.openCost(keys), have = await engine.setupBalance(keys)
     if (vault.status === 'new' && have < cost) return say(`Send at least ${fmt(cost - have, 9)} more SOL to ${setup}, then run "create" again.`)
-    await confirm([['Make a vault', 'Solana mainnet'], ['Paid by', setup], ['Costs about', `${fmt(cost, 9)} SOL (rent, fees and a first 0.02 SOL of BBLX)`]])
+    await confirm([['Make a vault', 'Solana mainnet'], ['Paid by', setup], ['Costs about', `${fmt(cost, 9)} SOL (rent, fees, 0.02 SOL of BBLX, 0.02 SOL into the vault; the rest stays for fees)`]])
     const opened = await engine.open(keys, (stage, i) => say(stage === 'create' ? 'Creating the account…' : stage === 'buy' ? 'Buying the first BBLX…' : `Preparing ${i + 1}/21…`))
+    // Move a little SOL into the new vault, so it can be used right away. If it cannot, the SOL stays at the setup address.
+    if (await engine.setupBalance(keys) >= VAULT_SOL + 5_000_000n) {
+      const data = new Uint8Array(12), d = new DataView(data.buffer)
+      d.setUint32(0, 2, true); d.setBigUint64(4, VAULT_SOL, true)   // System Program transfer
+      try {
+        await engine.fromSetup(keys, payer => [{ programAddress: '11111111111111111111111111111111', data,
+          accounts: [{ address: payer.address, role: 3, signer: payer }, { address: opened.authority, role: 1 }] }])
+        say(`${fmt(VAULT_SOL, 9)} SOL moved into the vault.`)
+      } catch { say('The SOL for the vault stays at the setup address for now.') }
+    }
     return say(`\nVault made. Deposit address: ${opened.authority}`)
   }
   if (command === 'sweep') {
