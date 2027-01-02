@@ -5,6 +5,6 @@ export { bridgeAction, maxBridgeFee, evmRecipient, DOMAIN, USDC_MINT } from './c
 export { WSOL, TOKEN_PROGRAM, BUY_LAMPORTS, PREPARE_STEPS } from './index.mjs'
 export { edgenetYard, decodePost, EDGENET } from './yard.mjs'
 export { address as solAddress, getAddressEncoder as solAddressEncoder } from '@solana/kit'
-export { MIN_COLLATERAL, MAX_LEVERAGE, profit } from './perps.mjs'
+export { MIN_COLLATERAL, MAX_LEVERAGE, MARKETS, profit } from './perps.mjs'
 export { launch, collect, waitingFees, createInstruction, collectInstructions, feeAddress, problem as launchProblem, LAUNCH_ROOM, LIMITS as LAUNCH_LIMITS } from './launch.mjs'
 export { claim as claimBillboard, rewards as billboardRewards, take as takeBillboard, board as billboardBoard, priceOf as billboardPrice, backOf as billboardBack, VIDEO_FEE as BILLBOARD_VIDEO_FEE, VIDEOTRONS as BILLBOARD_VIDEOTRONS, problem as billboardProblem, contentHash as billboardContent, TEXT as BILLBOARD_TEXT, ORDER_BURN as BILLBOARD_ORDER_BURN } from './billboard.mjs'

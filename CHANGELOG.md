@@ -1,5 +1,9 @@
 # Changelog
 
+## Perps: ETH and BTC markets (2 January 2027)
+
+- The SDK orders SOL, ETH and BTC positions on Jupiter Perps (`market`, SOL by default). `perps()` also lists every open position. ETH and BTC are not tried on mainnet yet.
+
 ## 2 January 2027: one top-up to start a vault
 
 - `create` asks for 0.11 SOL and moves 0.02 SOL into the new vault.

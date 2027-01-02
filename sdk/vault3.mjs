@@ -12,7 +12,7 @@ import * as vec from './vector.mjs'
 import { encodePost, decodePost, executionOf } from './yard.mjs'
 import { createAtaIx } from './client.mjs'
 import { bridgeAction, EVENT_LEN, USDC_MINT } from './cctp.mjs'
-import { perpsRequest, readPosition, MIN_COLLATERAL, MAX_LEVERAGE, RENT_ROOM } from './perps.mjs'
+import { perpsRequest, readPosition, MARKETS, MIN_COLLATERAL, MAX_LEVERAGE, RENT_ROOM } from './perps.mjs'
 
 export const TOKEN_2022_PROGRAM = address('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
 export const ORDER_FEE = 1_000_000n          // a yard order pays this to whoever runs it, plus the rent of any account created
@@ -406,15 +406,26 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
     catch (e) { throw isSlippage(e) ? priceMoved() : e }
   }
 
-  // ---- Jupiter Perps, SOL market ----
+  // ---- Jupiter Perps: SOL, ETH and BTC ----
   const usdcMint = () => address(config.usdcMint ?? USDC_MINT[config.network])
 
-  /** SOL price in USDC (6 decimals), and both positions of this vault. */
-  async function perps(keys) {
+  /** A market's price in USDC (6 decimals). */
+  async function perpsPrice(keys, market = 'sol') {
+    const m = MARKETS[market]
+    if (!m) throw new Error('market is sol, eth or btc')
+    return (await price(keys, m.mint, usdcMint(), m.sample)).out * 10n ** BigInt(m.decimals) / m.sample
+  }
+
+  /** The market's price, this vault's two positions in it, and every position open in any market (each with its price). */
+  async function perps(keys, market = 'sol') {
     const { authority } = await find(keys)
-    const [quoted, long, short] = await Promise.all([price(keys, gate.WSOL, usdcMint(), 100_000_000n),
-      readPosition(chain, authority, 'long'), readPosition(chain, authority, 'short')])
-    return { price: quoted.out * 10n, long, short, usdc: await tokens(await ataOf(authority, usdcMint(), gate.TOKEN_PROGRAM)) ?? 0n }
+    const all = await Promise.all(Object.keys(MARKETS).flatMap(m => ['long', 'short'].map(side => readPosition(chain, authority, side, m))))
+    const here = all.filter(p => p.market === market), open = all.filter(p => p.size)
+    const priceNow = await perpsPrice(keys, market)
+    const prices = { [market]: priceNow }
+    for (const m of new Set(open.map(p => p.market))) prices[m] ??= await perpsPrice(keys, m)
+    return { market, price: priceNow, long: here[0], short: here[1], open: open.map(p => ({ ...p, now: prices[p.market] })),
+      usdc: await tokens(await ataOf(authority, usdcMint(), gate.TOKEN_PROGRAM)) ?? 0n }
   }
 
   /** What a request needs in the vault's SOL: the fee it signs and the room for Jupiter's accounts. */
@@ -423,10 +434,10 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
     return { fee, rent: RENT_ROOM, need: fee + RENT_ROOM + await chain.rent(0) }
   }
 
-  async function perpsOrder(keys, change, { side, collateral, size }, mode) {
+  async function perpsOrder(keys, change, { side, market = 'sol', collateral, size }, mode) {
     const vault = await find(keys)
     if (vault.status !== 'open') throw new Error('open the vault first')
-    const mint = usdcMint(), now = await perps(keys)
+    const mint = usdcMint(), now = await perps(keys, market)
     if (change === 'open') {
       if (now[side].size) throw new Error(`a ${side} is already open: close it first`)
       if (collateral < MIN_COLLATERAL) throw new Error('Jupiter needs at least 10 USDC to open a position')
@@ -435,7 +446,7 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
     } else if (!now[side].size) throw new Error(`there is no open ${side}`)
     const { fee, need } = await perpsCost(mode), sol = await lamportsOf(vault.authority)
     if (sol < need) throw Object.assign(new Error('the vault needs a little SOL for this order'), { need, have: sol, address: vault.authority })
-    const r = await perpsRequest(change, { authority: vault.authority, side, mint, collateral, size, price: now.price })
+    const r = await perpsRequest(change, { authority: vault.authority, side, market, mint, collateral, size, price: now.price })
     r.action.floors = [{ account: r.funds, atLeast: change === 'open' ? now.usdc - collateral : now.usdc }, { account: vault.authority, atLeast: sol - RENT_ROOM - fee }]
     r.action.guard = guard
     // A close pays out to this token account, so it has to exist.
@@ -516,5 +527,5 @@ export function createVaultEngine({ config, chain, quote, yard, wait = () => Pro
 
   /** Send instructions that need no vault signature, paid by the setup address (collecting launch fees). */
   const fromSetup = async (keys, build) => { await setupCheck(keys); return own(keys, await build(keys.vaultKey)) }
-  return { fromSetup, upgrade, upgradeCost, reclaim, find, hasAccount: async a => !!(await chain.account(a)), holdings, openCost, open, order, status, repost, runPosted, sendSol, sendToken, price, swap, swapWithRetry, bridge, bridgeCost, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint , setCheckpointMode, waiting, perps, perpsCost, perpOpen, perpClose, perpPending}
+  return { fromSetup, upgrade, upgradeCost, reclaim, find, hasAccount: async a => !!(await chain.account(a)), holdings, openCost, open, order, status, repost, runPosted, sendSol, sendToken, price, swap, swapWithRetry, bridge, bridgeCost, close, setupBalance, sweep, sendTokenFee, swapFee, tokenInfo: mint , setCheckpointMode, waiting, perps, perpsCost, perpsPrice, perpOpen, perpClose, perpPending}
 }

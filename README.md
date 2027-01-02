@@ -34,6 +34,8 @@ npm run vault create
 npm run vault help
 ```
 
+The SDK orders SOL, ETH and BTC perps (`market`); the terminal `perps` command trades SOL. ETH and BTC are not tried on mainnet yet.
+
 Three separate parts: the Solana vault (`status`, `create`, `send`, `close`, `sweep`), optional DeFi on Solana (`swap`, `perps`, `bridge`, `launch`, `fees`) and an optional second vault on X Layer (`xlayer`, `xlayer create`, `send`, `bridge`, `sweep`; gas in OKB). Every command that moves money shows what it will do and waits for `yes`. Full guide: <https://docs.brainblox.world/vault/terminal>
 
 ## BBLX is at the core
