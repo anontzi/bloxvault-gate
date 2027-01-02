@@ -89,6 +89,17 @@ export function createEvmEngine({ config, provider, mldsa, yard, seed }) {
     return done(await write({ address: config.factory, abi: FACTORY, functionName: 'create', args: [account, keyHash, salt] }));
   }
 
+  /** OKB (the native coin) left on the gas account above `keep` is moved into the vault. Nothing to do when the
+   *  connected wallet pays its own gas. Returns the amount moved, in wei. */
+  async function sweep(keep) {
+    if (via === 'wallet') return 0n;
+    const spare = (await pub.getBalance({ address: payer.address })) - keep;
+    if (spare <= 0n) return 0n;
+    // `keep` stays behind; the small gas for this transfer comes out of it.
+    await done(await local(payer).sendTransaction({ to: vault, value: spare }));
+    return spare;
+  }
+
   /** The fee an order signs: none when you send it, else enough to pay a stranger's gas. */
   const feeFor = async (mode) => mode === 'self' ? 0n : (ORDER_GAS * await pub.getGasPrice() * 3n) / 2n;
 
@@ -115,7 +126,7 @@ export function createEvmEngine({ config, provider, mldsa, yard, seed }) {
     return (await pub.getBlock()).timestamp > BigInt(pending.deadline) ? 'expired' : 'waiting';
   }
 
-  return { connect, state, create, order, status, feeFor, get vault() { return vault; }, get wallet() { return account; },
+  return { connect, state, create, sweep, order, status, feeFor, get vault() { return vault; }, get wallet() { return account; },
     /** 'wallet' | 'words' | 'gas', and the address that needs the gas money. */
     get via() { return via; }, get sender() { return sender(); } };
 }

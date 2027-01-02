@@ -1,5 +1,9 @@
 # Changelog
 
+## 2 January 2027: X Layer gas leftover goes to the vault
+
+- `sweep(keep)` in the EVM web SDK moves the native coin above `keep` from the gas account into the vault.
+
 ## Perps: ETH and BTC markets (2 January 2027)
 
 - The SDK orders SOL, ETH and BTC positions on Jupiter Perps (`market`, SOL by default). `perps()` also lists every open position. ETH and BTC are not tried on mainnet yet.

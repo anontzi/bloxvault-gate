@@ -38,7 +38,7 @@ While the factory has an owner, the owner can replace the code of every vault wi
 ## Two ways to run an order
 
 - **Self-sign:** sign a fee of zero and send `execute` yourself. You need the native coin for gas.
-  In `browser.mjs` this works three ways: the wallet sends it; a wallet that can sign but not switch to the chain signs while a gas account made from the 24 words sends it; or, with no wallet, both keys come from the 24 words (a different vault address). The gas account holds gas money only and signs no order.
+  In `browser.mjs` this works three ways: the wallet sends it; a wallet that can sign but not switch to the chain signs while a gas account made from the 24 words sends it; or, with no wallet, both keys come from the 24 words (a different vault address). The gas account holds gas money only and signs no order; `sweep(keep)` moves anything above `keep` from it into the vault.
 - **Post to the yard:** sign a fee and post the whole call as memos on Solana Edgenet (`yard.mjs`, two parts for a simple send). Anyone can send it and keep the fee. A changed or missing part is no order.
 
 `watch.mjs` is a runner for one chain. It takes orders only from vaults made by the factory, and only when the fee covers the gas:
