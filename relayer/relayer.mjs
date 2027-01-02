@@ -7,6 +7,8 @@
 //      MIN_FEE (lamports an order must pay above the relayer's cost, default 100000); JUPITER_API_KEY (optional).
 //      Yard: YARD_WATCH=0 turns it off. To watch it set GUARD_ID, BURN_MINT and NETWORK (mainnet or devnet);
 //      WAIT (seconds before taking a posted order, default 30); YARD_URL (the Edgenet RPC).
+//      X Layer yard: set EVM_RUNNER_KEY (0x + 64 hex, an address holding a little OKB) to also run posted EVM orders.
+//      EVM_RPC_URL, EVM_FACTORY, EVM_CHAIN_ID (196) and EVM_WAIT (seconds, default 5) have X Layer defaults.
 //      SCRATCH is a 14,584-byte account owned by the gate program; one serves every vault.
 // HTTP: GET /health · POST /tx {tx} (base64 v1 transaction, see sdk/client.mjs) · POST /rpc (reads and your own
 //       signed transaction) · GET /quote (Jupiter's build answer).
@@ -58,6 +60,24 @@ const chain = {
   },
 }
 const relayer = makeRelayer({ chain, signer, lean, executor, minFee: MIN_FEE })
+
+// X Layer: the same yard posts, carried out on the EVM side. The order's signed fee (paid from that vault in OKB) has to
+// cover the gas, so the runner's own balance only has to tide it over.
+if (env.EVM_RUNNER_KEY) {
+  try {
+    const { createPublicClient, createWalletClient, http: transport, defineChain } = await import('viem')
+    const { privateKeyToAccount } = await import('viem/accounts')
+    const { makeEvmWatcher } = await import('../evm/watch.mjs')
+    const url = env.EVM_RPC_URL || 'https://rpc.xlayer.tech', id = Number(env.EVM_CHAIN_ID || 196)
+    const evm = defineChain({ id, name: `chain ${id}`, nativeCurrency: { name: 'OKB', symbol: 'OKB', decimals: 18 }, rpcUrls: { default: { http: [url] } } })
+    const account = privateKeyToAccount(env.EVM_RUNNER_KEY.trim())
+    const pass = makeEvmWatcher({ yard: edgenetYard({ url: env.YARD_URL || EDGENET }), factory: env.EVM_FACTORY || '0x9aCE96C187bE1d4146fEd83047168b57339dd0ba', wait: Number(env.EVM_WAIT || 5),
+      pub: createPublicClient({ chain: evm, transport: transport() }), wallet: createWalletClient({ account, chain: evm, transport: transport() }) })
+    console.log(`EVM yard runner ${account.address} on chain ${id}`)
+    const loop = () => pass().catch(e => console.error('evm yard watch:', e.shortMessage || e.message)).finally(() => setTimeout(loop, 5000))
+    loop()
+  } catch { console.error('EVM yard runner not started: check EVM_RUNNER_KEY') }   // never print the key; Solana keeps running
+}
 
 // The Metaplex Core NFTs an address owns, for the game's My Vault panel. Only the name and metadata link are read
 // from chain; the browser fetches the metadata itself, so this server never opens a link that a stranger chose.

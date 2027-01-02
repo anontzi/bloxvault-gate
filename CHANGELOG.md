@@ -1,5 +1,9 @@
 # Changelog
 
+## 2 January 2027: the relayer can run X Layer orders
+
+- With `EVM_RUNNER_KEY` set, `relayer/relayer.mjs` also runs posted X Layer orders. Without it nothing changes.
+
 ## 2 January 2027: X Layer gas leftover goes to the vault
 
 - `sweep(keep)` in the EVM web SDK moves the native coin above `keep` from the gas account into the vault.
